@@ -30,7 +30,7 @@ Detail moved word for word from `CLAUDE.md` on 11 December 2026, when that file 
 
 | File | Purpose |
 |------|---------|
-| `pdf_generator.py` | Main application (~3650 lines) — GUI, dialogs, generation pipeline |
+| `pdf_generator.py` | Main application (~4540 lines) — GUI, dialogs, generation pipeline |
 | `models.py` | Data models: `PDFField`, `TemplateConfig`, `AppSettings` |
 | `pdf_analyzer.py` | PDF field extraction engine (PyMuPDF) |
 | `visual_preview.py` | PDF page rendering + field highlighting, dual-tier cache |
@@ -154,7 +154,7 @@ Excel serial date range validation: only serials 10000–2958465 are converted (
 - **Radio-button groups CAN be tested end-to-end.** `page.widgets()` yields one widget per radio *kid*, each reporting the group's field name but only its own on-state — `PDFAnalyzer._merge_widgets_by_name()` pools them into a single `PDFField` whose `on_states` holds every option (this is what makes `normalize_button_value` apply radio rather than checkbox semantics). PyMuPDF's `add_widget` cannot author a radio group, so `tests/_form_fixture.build_radio_form()` writes the PDF bytes directly.
 - **Gotcha — `test_data_fidelity.py` asserts `format_value_tab3(...)` and `data_type` sit on the SAME source line** (via `inspect.getsource`); don't split that call across lines.
 - **Reviewing a session's work**: this repo is committed+pushed to `test` continuously, so by review time `HEAD == origin/test` and `/security-review` (or any diff-vs-upstream) sees an empty diff. Review against the session's starting commit instead: `git diff <base>..HEAD`.
-- **Performance tests**: `tests/test_performance.py` uses `inspect.getsource()` to verify structural patterns (anti-patterns absent from source) rather than flaky timing assertions. 21 tests covering threading, debounce, batch updates, throttling, dialog geometry.
+- **Performance tests**: `tests/test_performance.py` uses `inspect.getsource()` to verify structural patterns (anti-patterns absent from source) rather than flaky timing assertions. 33 tests covering threading, debounce, batch updates, throttling, dialog geometry.
 - **Main class**: `BulkPDFGenerator` (not `BulkPDFApp` or similar)
 - **About tab method**: `setup_tab_about()` (not `setup_tab4_about`)
 - **Generation worker method**: `run_generation_tab3()` (not `generate_pdfs_worker` or similar)

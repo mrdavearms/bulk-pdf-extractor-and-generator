@@ -31,6 +31,7 @@ A Python desktop app (tkinter + ttkbootstrap) that batch-fills PDF forms from sp
 - With ttkbootstrap 2.x, stock tk widgets must not get `autostyle=`, `enable_global_api()` stays uncalled, and ttkbootstrap's themed tk classes (`ttk.Canvas`, `ttk.TkLabel`) stay unused; `tests/test_theme_colours.py` guards all three.
 - Only Excel serials from 10000 to 2958465 (`MIN_EXCEL_DATE_SERIAL`) become DD/MM/YYYY dates, so the VCAA form's split date-of-birth boxes are never turned into 1900s dates.
 - `test_data_fidelity.py` asserts that `format_value_tab3(...)` and `data_type` sit on the same source line; don't split that call.
+- `app.log` holds no student data: generation messages log spreadsheet row numbers only, never names or cell values, because teachers send the file with bug reports and it often sits in a synced Documents folder (commit d28d7b8). Don't add logging that writes them; `tests/test_audit_2026_11.py::TestNoStudentDataInAppLog` guards the generation path.
 
 ## Commands
 
