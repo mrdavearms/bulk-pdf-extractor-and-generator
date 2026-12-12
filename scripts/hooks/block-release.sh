@@ -5,6 +5,10 @@
 #
 # Reads the hook's JSON on stdin and matches the raw text, so it needs no jq
 # or Python. Exit 2 blocks the command and shows stderr to Claude.
+#
+# This guards against Claude slipping, not against someone set on getting
+# round it: wrappers such as `bash -c` or `env` are not unpicked. GitHub tag
+# protection is the control that cannot be bypassed.
 input=$(cat)
 
 # Only look at the command string, not the description.
@@ -17,7 +21,8 @@ block() {
   exit 2
 }
 
-# Split on ; & | so each simple command is checked on its own.
+# Split on newlines (JSON-escaped as \n), ; & | and $( so each simple
+# command is checked on its own.
 while IFS= read -r part; do
   # Drop leading spaces and treat "git -C <dir> push" like "git push".
   # Patterns are anchored at the start, so words inside a commit message
@@ -34,9 +39,11 @@ while IFS= read -r part; do
       block "changing a GitHub release" ;;
   esac
   case "$part" in
-    "git tag"*" -l"*|"git tag"*--list*|"git tag"*" -d "*) ;;
+    # Listing or deleting only when that flag comes first, so a tag message
+    # that happens to contain -l does not exempt a real tag.
+    "git tag -l"*|"git tag --list"*|"git tag -d "*|"git tag --delete "*) ;;
     "git tag"*" v"[0-9]*) block "creating a v* release tag" ;;
   esac
-done <<< "$(printf '%s\n' "$cmd" | tr ';&|' '\n\n\n')"
+done <<< "$(printf '%s\n' "$cmd" | sed -E 's/\\n/;/g; s/\$\(/;/g' | tr ';&|' '\n\n\n')"
 
 exit 0

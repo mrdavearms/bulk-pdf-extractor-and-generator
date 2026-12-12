@@ -27,6 +27,11 @@ BLOCKED = [
     'git tag -a v2.20 -m "Release"',
     'gh release create v2.2',
     'gh release upload v2.2 x.dmg',
+    # A tag message containing -l must not exempt a real tag.
+    'git tag -a v2.20 -m "fix -l flag"',
+    # Second line of a multi-line command, and a command substitution.
+    'git status\ngit push origin v2.20',
+    'echo $(git push gitlab main)',
 ]
 
 ALLOWED = [
@@ -35,6 +40,7 @@ ALLOWED = [
     'git -C /x push origin test',
     'git tag -l v2*',
     'git tag --list',
+    'git tag -d v2.20-test',
     'git log --oneline',
     'gh release view',
     'gh release list',
