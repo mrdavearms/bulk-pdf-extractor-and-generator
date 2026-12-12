@@ -56,8 +56,11 @@ dist/
 # OS
 Thumbs.db
 
-# Claude Code project settings (local only)
-.claude/
+# Claude Code: personal settings and worktrees stay local; the shared
+# settings (release-guard hook) and the verify skill are checked in.
+.claude/*
+!.claude/settings.json
+!.claude/skills/
 
 # DMG staging (create-dmg handles staging internally)
 dmg_staging/
