@@ -1,4 +1,9 @@
-"""Tests for _get_build_info() helper."""
+"""Tests for _get_build_info() helper.
+
+pdf_generator imports without a display (test_update_check.py imports it at
+module level on the headless Linux job), so these tests must fail, not skip,
+when _get_build_info() raises.
+"""
 import sys
 import unittest
 from unittest.mock import MagicMock
@@ -30,22 +35,16 @@ class TestGetBuildInfo(unittest.TestCase):
         """_get_build_info returns (commit, date, version) from _version module."""
         mock_v = _make_version_module('abc1234', '17 Mar 2026', 'v2.6')
         sys.modules['_version'] = mock_v
-        try:
-            import pdf_generator
-            result = pdf_generator._get_build_info()
-        except Exception:
-            self.skipTest("Skipping: display not available (headless environment)")
+        import pdf_generator
+        result = pdf_generator._get_build_info()
         self.assertEqual(result, ('abc1234', '17 Mar 2026', 'v2.6'))
 
     def test_falls_back_to_dev_when_no_build_version(self):
         """_get_build_info returns 'dev' as version when BUILD_VERSION absent (old build)."""
         mock_v = _make_version_module('abc1234', '17 Mar 2026', version=None)
         sys.modules['_version'] = mock_v
-        try:
-            import pdf_generator
-            commit, date, version = pdf_generator._get_build_info()
-        except Exception:
-            self.skipTest("Skipping: display not available (headless environment)")
+        import pdf_generator
+        commit, date, version = pdf_generator._get_build_info()
         self.assertEqual(version, 'dev')
         self.assertEqual(commit, 'abc1234')
 
