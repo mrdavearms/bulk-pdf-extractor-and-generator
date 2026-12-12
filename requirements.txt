@@ -10,6 +10,6 @@ PyMuPDF==1.28.2
 Pillow==13.0.0
 # A ttkbootstrap major or minor bump can restyle ttk widgets: theme.py pins
 # the 1.x litera look on top of it. Check the app on screen before merging.
-ttkbootstrap==2.2.6
+ttkbootstrap==2.2.7
 certifi==2026.10.23
 cryptography==50.0.2
