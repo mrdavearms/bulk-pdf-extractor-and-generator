@@ -12,6 +12,7 @@ A Python desktop app (tkinter + ttkbootstrap) that batch-fills PDF forms from sp
 - Work is committed and pushed to `test` continuously. A push to `main` or `test` runs only the Tests workflow (Linux, Windows and macOS); branch pushes never build binaries.
 - `main` is protected by the `test` check. Authorised direct pushes print `remote: Bypassed rule violations…`, which is expected.
 - Pushing a `v*` tag builds and publishes a release to teachers straight away, with no manual step.
+- Before any `v*` tag, Dave opens the built app and checks the buttons, tabs and dropdowns look right (a ttkbootstrap change can restyle them with every test green). A session preparing a release stops here and asks Dave to confirm he has checked; it does not tag.
 - After each release the `ci: clear release notes…` PR stays blocked for good, because GitHub won't run the required `test` check on a bot-created PR. Reset `RELEASE_NOTES.md` to the comment-only template by hand, commit (`ci:`), push test then main, and close the stuck PR.
 - Link the README to the Releases page only, not to `.exe` or `.dmg` assets: direct binary links triggered GitHub's storage-abuse detection and got the account suspended.
 - The teacher install instructions ("Run anyway", "Open Anyway") live in the `body:` of the Create GitHub Release step in `.github/workflows/release.yml`, not in `RELEASE_NOTES.md`. Teachers rely on them to get past the OS security prompts, so the block stays; `tests/test_release_template.py` guards it, and its `REQUIRED_PHRASES` must change with any rewording.
