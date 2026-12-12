@@ -2,7 +2,7 @@
 # against. Open-ended ">=" floors let v2.15-v2.17 ship ttkbootstrap 2.x,
 # which crashes the app at start-up. Dependabot proposes bumps as PRs, and
 # tests/test_startup_smoke.py opens the real window on Windows and macOS CI.
-pypdf==6.21.4
+pypdf==7.3.1
 pandas==3.1.0
 openpyxl==3.1.5
 # PyMuPDF 2.x adds onnxruntime and pymupdf4llm as hard dependencies.
