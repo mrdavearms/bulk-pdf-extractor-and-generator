@@ -16,6 +16,12 @@ A Python desktop app (tkinter + ttkbootstrap) that batch-fills PDF forms from sp
 - Link the README to the Releases page only, not to `.exe` or `.dmg` assets: direct binary links triggered GitHub's storage-abuse detection and got the account suspended.
 - The teacher install instructions ("Run anyway", "Open Anyway") live in the `body:` of the Create GitHub Release step in `.github/workflows/release.yml`, not in `RELEASE_NOTES.md`. Teachers rely on them to get past the OS security prompts, so the block stays; `tests/test_release_template.py` guards it, and its `REQUIRED_PHRASES` must change with any rewording.
 
+## Ask Dave before changing these (hard to undo once teachers have it)
+
+- Releases: tagging, `release.yml`, the `.spec` files, `latest.json` or the update check. `scripts/hooks/block-release.sh` (wired up in `.claude/settings.json`) stops Claude creating or pushing `v*` tags, pushing to `gitlab` or changing a GitHub release; Dave runs those himself.
+- What `settings.json` and the saved template `.json` files hold (`models.py` `to_dict`/`from_file`). Teachers' saved files must still load after an update.
+- Any new network call. Student data never leaves the teacher's computer; the update check is the only call and sends nothing about them.
+
 ## Silent traps (each fails with no error)
 
 - `fitz.Document` is not thread-safe. `_get_page_image()` and every other PyMuPDF call stay on the main thread; only pure PIL work (`Image.copy()`, `ImageDraw`, `Image.resize()`) may run off-thread. `PreviewRenderer` enforces this boundary.
@@ -36,6 +42,7 @@ A Python desktop app (tkinter + ttkbootstrap) that batch-fills PDF forms from sp
 ## Commands
 
 - Use `venv/bin/python`; the system Python lacks the project's dependencies. Tests: `venv/bin/python -m pytest tests/ -v`. Run the app: `venv/bin/python pdf_generator.py`.
-- Automated tests don't start Tk, because Linux CI has no display; `tests/test_startup_smoke.py` is the one exception. Guard GUI logic with `inspect.getsource` structural tests instead.
+- Before calling a change to analysis, mapping, filling, loading, generation or logging done, run the `verify` skill (`venv/bin/python scripts/verify_e2e.py`: one real batch through the app window with invented students).
+- Automated tests don't start Tk, because Linux CI has no display; `tests/test_startup_smoke.py` and `tests/test_verify_e2e.py` are the exceptions (they skip without a display). Guard GUI logic with `inspect.getsource` structural tests instead.
 - Local builds: `python -m PyInstaller BulkPDFGenerator.spec --clean` (Windows) or `BulkPDFGenerator_mac.spec` (macOS). CI builds both for releases.
 - To review a session's work, diff against its starting commit (`git diff <base>..HEAD`): by then `HEAD` usually equals `origin/test`, so a diff against upstream is empty.
