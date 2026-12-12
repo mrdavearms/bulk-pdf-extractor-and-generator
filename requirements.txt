@@ -3,7 +3,7 @@
 # which crashes the app at start-up. Dependabot proposes bumps as PRs, and
 # tests/test_startup_smoke.py opens the real window on Windows and macOS CI.
 pypdf==6.21.4
-pandas==3.1.0
+pandas==3.1.2
 openpyxl==3.1.5
 # PyMuPDF 2.x adds onnxruntime and pymupdf4llm as hard dependencies.
 PyMuPDF==1.28.2
