@@ -7,11 +7,29 @@ remote is retired. scripts/hooks/block-release.sh (wired up in
 import json
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 HOOK = ROOT / 'scripts' / 'hooks' / 'block-release.sh'
+
+
+def _find_bash():
+    """Git Bash on Windows (what Claude Code runs hooks with there); on Windows
+    a bare `bash` is often the WSL launcher, which exits 1 with no distro."""
+    if sys.platform != 'win32':
+        return shutil.which('bash')
+    git = shutil.which('git')
+    if git:
+        for candidate in (Path(git).parent.parent / 'bin' / 'bash.exe',
+                          Path(git).parent.parent.parent / 'bin' / 'bash.exe'):
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
+BASH = _find_bash()
 
 BLOCKED = [
     'git push origin v2.20',
@@ -49,7 +67,7 @@ ALLOWED = [
 ]
 
 
-@unittest.skipIf(shutil.which('bash') is None, 'bash not available')
+@unittest.skipIf(BASH is None, 'bash (Git Bash on Windows) not available')
 class TestReleaseGuardHook(unittest.TestCase):
 
     def run_hook(self, command):
@@ -57,7 +75,7 @@ class TestReleaseGuardHook(unittest.TestCase):
             'tool_name': 'Bash',
             'tool_input': {'command': command, 'description': 'push gitlab v2 --tags'},
         })
-        return subprocess.run(['bash', str(HOOK)], input=payload,
+        return subprocess.run([BASH, str(HOOK)], input=payload,
                               capture_output=True, text=True, timeout=10)
 
     def test_blocks_release_and_gitlab_commands(self):
