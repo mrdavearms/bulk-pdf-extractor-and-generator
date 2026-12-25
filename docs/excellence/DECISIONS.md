@@ -17,3 +17,7 @@ are in `PLAN.md`. Each entry: date, choice, why, how to undo.
   nothing. Why: no `.spec` change and no redistributed VCAA form.
 - 25 Dec 2026. Documents (stream G) are rewritten after the screens change, not before. Only the
   privacy wording is corrected early.
+- 25 Dec 2026. In the check-before-generating report, only "value too long for its boxes" and "tick
+  value not understood" are errors; the rest are warnings. Why: those two lose data in the PDF.
+- 25 Dec 2026. `combine` runs pypdf's duplicate-object pass five times, not once. Why: measured; one
+  pass left shared images copied per student (369 KB against 128 KB).

@@ -40,3 +40,11 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   `docs/archive/plans`. `CLAUDE.md` lists the high-risk files.
 - T0.5 DONE for pypdf 7.4.0: 209 passed, 50 subtests passed; `verify_e2e: PASSED`.
   ttkbootstrap 2.2.8 NOT taken (see `DECISIONS.md`).
+
+## Stage 2, stream E (new logic) DONE, merged 25 December 2026
+
+- Branch `worktree-agent-a61300cd6ba851c15` (ec58a49) merged into `excellence`.
+- `pytest tests/ -q`: 242 passed, 50 subtests passed (was 209).
+- New modules `preflight.py`, `run_summary.py`, `combine_pdf.py`, `sample_files.py`. Nothing calls them
+  yet; wiring is in `docs/excellence/wiring/E.md` (Stage 3, S4 and S3).
+- Not verified: the combined PDF in Adobe Reader, Preview or Edge; radio groups through `combine`.
