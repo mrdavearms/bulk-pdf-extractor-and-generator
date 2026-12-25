@@ -63,6 +63,7 @@ def _screen_app(tmp_path, data_file, critical=('Surname',)):
     app.tree_tab3 = FakeTree()
     app.validation_text_tab3 = FakeText()
     app.summary_label_tab3 = mock.MagicMock()
+    app.selection_count_label_tab3 = mock.MagicMock()
     return app
 
 
@@ -209,13 +210,15 @@ class TestAStudentCalledNan:
 
     def test_the_preview_shows_the_name_and_ready(self, tmp_path):
         app = _screen_app(tmp_path, _csv(tmp_path, self.CSV))
-        _load(app)
+        boxes = _load(app)
+        assert not boxes.showerror.called, boxes.showerror.call_args
         shown = [(row[2], row[-1]) for row in app.tree_tab3.rows]
         assert shown == [('Nan', 'Ready'), ('nan', 'Ready'), ('', 'Missing: Surname')]
 
     def test_validation_counts_only_the_really_blank_one(self, tmp_path):
         app = _screen_app(tmp_path, _csv(tmp_path, self.CSV))
-        _load(app)
+        boxes = _load(app)
+        assert not boxes.showerror.called, boxes.showerror.call_args
         assert app.validation_text_tab3.text.startswith(
             '1 record(s) have missing critical fields:\n')
         assert app._load_counts == (3, 2, 1)
