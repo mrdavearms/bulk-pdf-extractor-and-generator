@@ -75,3 +75,17 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   banners, two filled buttons on one screen, emoji status icons, "Sta" heading, loud focus box on a
   clicked tab).
 - NOT CHECKED: Tk 8.6 (the packaged app) and Windows.
+
+## Stage 1 (safety net and split) DONE, merged 25 December 2026
+
+- Branch `worktree-agent-a79181eedd565a263` (044b11d) merged; one conflict in
+  `tests/test_theme_colours.py` resolved by keeping both changes (all-module scan from Stage 1, the
+  approved button styles from stream F).
+- `pytest tests/ -q`: 439 passed, 122 subtests passed (baseline 209). `verify_e2e: PASSED`.
+- `pdf_generator.py`: 4,538 lines to 3,262. New `updates.py`, `app_paths.py`, `widgets.py`, `dialogs.py`,
+  `data_loading.py`, `generation.py`. A script found all 20 moved functions and classes text-identical.
+- Source-text tests: 82 in total, 72 unchanged, 10 retargeted, none deleted. Each retargeted test was
+  shown failing against a deliberate break (`docs/excellence/source-text-tests.md`).
+- v2.19 settings and template fixtures load with every value asserted (`tests/fixtures/v2_19/`).
+- NOT DONE: `load_table` was not extracted (the sheet picker runs inside the open workbook). Spreadsheet
+  reading stays in `load_data_tab3`; stream B supplies reader functions and the coordinator wires them.
