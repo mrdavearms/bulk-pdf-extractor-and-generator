@@ -13,7 +13,7 @@ import pandas as pd
 from pypdf import PdfWriter
 
 from combed_filler import CombedFieldFiller
-from data_loading import is_blank
+from data_loading import excel_row_number, is_blank
 from field_values import is_blank_choice, normalize_button_value, normalize_choice_value
 from models import PDFField
 
@@ -224,7 +224,7 @@ def build_output_name(ctx, row, idx, critical):
         else:
             blank_critical.append(cf.field_name)
     if not name_parts:
-        name_parts = [f"Row_{idx+1}"]
+        name_parts = [f"Row_{excel_row_number(idx)}"]
 
     # Template name + optional school info
     safe_template = _safe(ctx.get('template_name', 'Form'))

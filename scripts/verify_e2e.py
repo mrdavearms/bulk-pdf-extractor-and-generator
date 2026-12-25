@@ -4,15 +4,16 @@ Run:  venv/bin/python scripts/verify_e2e.py [--keep]
 
 What it does, in a scratch folder (never ~/Documents, never samples/):
   1. Builds a test form PDF (text, comb, checkbox, dropdown, a full date and a
-     split date-of-birth box) and a one-sheet workbook of three invented
-     students.
+     split date-of-birth box) and a one-sheet workbook of four invented
+     students. Their cells include the words "None" and "N/A", a real Excel
+     date in a plain text field, and a student whose whole name is "Nan".
   2. Opens the real BulkPDFGenerator window (hidden) under a running Tk main
      loop, so the generation worker's root.after() calls behave as they do for
      a teacher. Analyse -> Load data -> Generate, with the field-type dialog
      answered by its own Apply button.
   3. Opens every PDF it wrote with pypdf and checks each field value.
-  4. Reads the app.log the run wrote and fails if any invented name, ID or
-     cell value is in it.
+  4. Reads the app.log every pass wrote and fails if any invented name, ID or
+     cell value is in it, or if the start-up line is missing.
   5. Checks the result showed inline (results_frame_tab3) and no message box
      or Tk callback error happened.
   6. During that batch presses Generate twice more and Select All, and checks
@@ -20,7 +21,14 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
   7. Second pass, a fresh app: Load data -> Generate with NO Analyse step and
      no dialog. The form is read automatically, so the checkbox still ticks.
   8. Third pass, a fresh app: presses Cancel while the first PDF is written.
-     Exactly one file, no .part file, and "Stopped. 1 of 3 PDFs created."
+     Exactly one file, no .part file, and "Stopped. 1 of 4 PDFs created."
+  9. Fourth pass, a fresh app: loads a file that is not a workbook, a
+     password-protected workbook and a CSV with headings only. Each must put
+     one plain sentence in the status strip and load nothing. Then the good
+     workbook loads and generates as usual.
+ 10. Fifth pass: the app is started with a damaged settings.json. It must
+     open, keep the original as settings.json.bad, say so in the status bar
+     and still generate every PDF.
 
 Exit 0 = passed, 1 = a check failed. Prints one line per check.
 It cannot see how the window looks, the packaged .app/.exe, Windows, or radio
@@ -49,13 +57,45 @@ from pypdf import PdfReader  # noqa: E402
 TIMEOUT_MS = 60_000
 
 # Invented students. The curly apostrophe and accents test text fidelity.
+# "None" and "N/A" in the Medication column are text a teacher typed and must
+# print as typed (B1). "N/A" in the Approved column leaves the box unticked
+# with no warning (A3). Assessed On holds real Excel date cells for a plain
+# text field and must print as DD/MM/YYYY (B2). The fourth student's whole
+# name is "Nan" and must be treated as a name, not a blank (B6).
 STUDENTS = [
-    # Name, Student ID, DOB (Excel serial), DOB Day, Approved, State, Code
-    ('Zara O’Brien-Fixture', '00123', 40289, 21, 'Yes', 'VIC', 'AB12CD'),
-    ('Mateo Núñez-Fixture', '00456', 40544, 1, 'No', 'NSW', 'ZX98YW'),
-    ('Ada Quill-Fixture', '00789', 40908, 31, 'yes', 'QLD', 'QQ11RR'),
+    # Name, Student ID, DOB (Excel serial), DOB Day, Approved, State, Code,
+    # Medication, Assessed On (a real date cell)
+    ('Zara O’Brien-Fixture', '00123', 40289, 21, 'Yes', 'VIC', 'AB12CD',
+     'None', dt.datetime(2026, 3, 9)),
+    ('Mateo Núñez-Fixture', '00456', 40544, 1, 'No', 'NSW', 'ZX98YW',
+     'N/A', dt.datetime(2026, 11, 30)),
+    ('Ada Quill-Fixture', '00789', 40908, 31, 'yes', 'QLD', 'QQ11RR',
+     'Ibuprofen', dt.datetime(2025, 12, 1)),
+    ('Nan', '00999', 41000, 2, 'N/A', 'WA', 'NN00AA',
+     'NA', dt.datetime(2026, 2, 28)),
 ]
-HEADERS = ['Name', 'Student ID', 'Date of Birth', 'DOB Day', 'Approved', 'State', 'Code']
+HEADERS = ['Name', 'Student ID', 'Date of Birth', 'DOB Day', 'Approved', 'State', 'Code',
+           'Medication', 'Assessed On']
+FIELD_COUNT = 9
+
+# Cell values too ordinary to search app.log for: a log line may well hold
+# the word "None".
+ORDINARY_WORDS = {'None', 'N/A', 'NA'}
+
+# What a damaged settings.json looks like: cut off part-way through a save.
+DAMAGED_SETTINGS = b'{\n  "templates_directory": "/nowhere",\n  "school_name": "Fixture Ridge Seco'
+SCHOOL_IN_DAMAGED_SETTINGS = 'Fixture Ridge'
+
+
+def private_values():
+    """Every invented name, ID and cell value that must never reach app.log."""
+    values = []
+    for name, sid, dob, _day, _approved, _state, code, medication, assessed in STUDENTS:
+        values += [name, name.split()[0], sid, code, excel_serial_to_ddmmyyyy(dob),
+                   assessed.strftime('%d/%m/%Y'), str(assessed)]
+        if medication not in ORDINARY_WORDS:
+            values.append(medication)
+    return values
 
 
 def excel_serial_to_ddmmyyyy(serial):
@@ -64,7 +104,7 @@ def excel_serial_to_ddmmyyyy(serial):
 
 def build_form(path):
     doc = fitz.open()
-    page = doc.new_page(width=420, height=500)
+    page = doc.new_page(width=420, height=600)
     y = 40
 
     def add(name, ftype, **extra):
@@ -86,6 +126,9 @@ def build_form(path):
     add('State', fitz.PDF_WIDGET_TYPE_COMBOBOX, choice_values=['VIC', 'NSW', 'QLD', 'WA'])
     add('Code', fitz.PDF_WIDGET_TYPE_TEXT, width=120, text_maxlen=6,
         field_flags=fitz.PDF_TX_FIELD_IS_COMB)
+    add('Medication', fitz.PDF_WIDGET_TYPE_TEXT)
+    # Not a date field: the name has none of the words that make one.
+    add('Assessed_On', fitz.PDF_WIDGET_TYPE_TEXT)
     doc.save(path)
     doc.close()
 
@@ -102,7 +145,27 @@ def build_workbook(path):
     wb.save(path)
 
 
-PASSES = ('analyse', 'no-analyse', 'cancel')
+PASSES = ('analyse', 'no-analyse', 'cancel', 'refused', 'damaged-settings')
+# Passes that press Analyse on Tab 1 first (and answer its field-type dialog).
+ANALYSE_FIRST = ('analyse', 'refused', 'damaged-settings')
+
+
+def build_refused_files(folder):
+    """Three files the app must refuse: (label, path, words the strip must hold)."""
+    not_a_workbook = folder / 'not a workbook.xlsx'
+    not_a_workbook.write_bytes(
+        ('Name,Student ID\n' + ''.join(f'{row[0]},{row[1]}\n' for row in STUDENTS))
+        .encode('utf-8'))
+    locked = folder / 'locked.xlsx'
+    locked.write_bytes(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\x00' * 64
+                       + 'EncryptedPackage'.encode('utf-16-le') + b'\x00' * 64)
+    headings_only = folder / 'headings only.csv'
+    headings_only.write_bytes(','.join(HEADERS).encode('utf-8-sig') + b'\n')
+    return [
+        ('a file that is not a workbook', not_a_workbook, 'is not an Excel workbook'),
+        ('a password-protected workbook', locked, 'protected with a password'),
+        ('a CSV with headings only', headings_only, 'headings but no rows of data'),
+    ]
 
 
 class Run:
@@ -119,6 +182,8 @@ class Run:
         self.dialogs = []          # message boxes or unexpected windows
         self.tk_errors = []
         self.completed = None      # args passed to generation_complete_tab3
+        self.refusals = []         # 'refused' pass: what each bad file led to
+        self.startup_status = ''   # the status bar's text as the window opened
 
     def check(self, ok, message):
         self.results.append((bool(ok), message))
@@ -130,6 +195,9 @@ class Run:
         self.out_dir.mkdir()
         build_form(str(self.pdf))
         build_workbook(str(self.xlsx))
+        if self.mode == 'damaged-settings':
+            (self.data_dir / 'settings.json').write_bytes(DAMAGED_SETTINGS)
+        refused_files = build_refused_files(self.scratch) if self.mode == 'refused' else []
 
         def record_box(kind):
             def _box(*args, **kwargs):
@@ -139,7 +207,7 @@ class Run:
 
         def answer_dialogs(_self, window=None):
             target = window if window is not None else _self
-            if isinstance(target, pg.FieldTypeAuditDialog) and self.mode == 'analyse':
+            if isinstance(target, pg.FieldTypeAuditDialog) and self.mode in ANALYSE_FIRST:
                 target.on_apply()          # the dialog's own Apply button
             else:
                 self.dialogs.append(f"unexpected dialog: {type(target).__name__}")
@@ -166,6 +234,7 @@ class Run:
             pg.apply_dark_theme(root)
             app = pg.BulkPDFGenerator(root)
             self.app = app
+            self.startup_status = app.status_label.cget('text')
 
             original_complete = app.generation_complete_tab3
 
@@ -204,9 +273,27 @@ class Run:
 
             def step_analyse():
                 app.pdf_template_path.set(str(self.pdf))
-                if self.mode == 'analyse':
+                if self.mode in ANALYSE_FIRST:
                     app.analyze_pdf_fields()
-                root.after(200, step_load)
+                root.after(200, step_refused if refused_files else step_load)
+
+            def step_refused():
+                # Three files the app cannot read, one after another, before
+                # the good workbook. Boxes asked for here are kept apart from
+                # self.dialogs so each refusal is judged on its own.
+                for label, path, wanted in refused_files:
+                    before = len(self.dialogs)
+                    app.excel_file_path.set(str(path))
+                    app.load_data_tab3()
+                    boxes = self.dialogs[before:]
+                    del self.dialogs[before:]
+                    kind, text = app._strip_state
+                    self.refusals.append({
+                        'label': label, 'file': path.name, 'wanted': wanted,
+                        'kind': kind, 'text': text, 'boxes': boxes,
+                        'nothing_loaded': app.df is None,
+                        'generate': str(app.generate_btn_tab3.cget('state'))})
+                root.after(100, step_load)
 
             def step_load():
                 app.excel_file_path.set(str(self.xlsx))
@@ -251,7 +338,8 @@ class Run:
 
     def inspect_window(self, app):
         fields = {f.field_name: f for f in app.analyzed_fields}
-        self.check(len(fields) == 7, f"analysis found {len(fields)} of 7 fields")
+        self.check(len(fields) == FIELD_COUNT,
+                   f"analysis found {len(fields)} of {FIELD_COUNT} fields")
         unmapped = [n for n, f in fields.items() if not f.excel_column]
         self.check(not unmapped, f"auto-map mapped every field (unmapped: {unmapped or 'none'})")
         critical = sorted(n for n, f in fields.items() if f.is_critical)
@@ -261,6 +349,12 @@ class Run:
                    "Date_of_Birth typed as a date")
         self.check(fields.get('DOB_Day') and fields['DOB_Day'].data_type != 'date',
                    "split DOB_Day box not typed as a date")
+        self.check(fields.get('Assessed_On') and fields['Assessed_On'].data_type != 'date',
+                   "Assessed_On is a plain text field, not typed as a date")
+        if self.mode == 'refused':
+            self.inspect_refusals()
+        if self.mode == 'damaged-settings':
+            self.inspect_damaged_settings(app)
         if self.mode == 'no-analyse':
             self.check(app.review_types_row_tab3.winfo_manager() == 'pack',
                        'the "Review field types" line is offered inline')
@@ -297,6 +391,48 @@ class Run:
         self.check(app.progress_frame_tab3.winfo_manager() == '',
                    "progress bar and Cancel are put away after the batch")
 
+    def inspect_refusals(self):
+        self.check(len(self.refusals) == 3, f"three unreadable files were tried ({len(self.refusals)})")
+        for r in self.refusals:
+            self.check(r['kind'] == 'error' and r['wanted'] in r['text'],
+                       f"{r['label']}: plain sentence shown inline ({r['kind']}: {r['text']!r})")
+            self.check(r['text'].startswith(r['file'] + ' could not be loaded. '),
+                       f"{r['label']}: the strip names the file")
+            self.check(r['nothing_loaded'] and r['generate'] == 'disabled',
+                       f"{r['label']}: nothing loaded and Generate stays off")
+            # The plain "Failed to load data" box is still shown beside the
+            # strip, because tests/test_loading_spreadsheets.py asserts it.
+            # When that box goes, change this to "no box at all".
+            expected_box = "messagebox.showerror: ('Error', 'Failed to load data:"
+            only_that_box = (len(r['boxes']) <= 1
+                             and all(b.startswith(expected_box) and r['wanted'] in b
+                                     for b in r['boxes']))
+            self.check(only_that_box,
+                       f"{r['label']}: no dialog except the plain 'Failed to load data' "
+                       f"box ({len(r['boxes'])} shown: {r['boxes'] or 'none'})")
+            leaked = [v for v in private_values() if v in r['text']
+                      or any(v in b for b in r['boxes'])]
+            self.check(not leaked, f"{r['label']}: the message quotes nothing from the file "
+                                   f"(found: {leaked or 'none'})")
+
+    def inspect_damaged_settings(self, app):
+        self.check(getattr(app, 'settings_load_status', None) == 'repaired',
+                   f"damaged settings were repaired at start-up "
+                   f"(status: {getattr(app, 'settings_load_status', None)})")
+        self.check(self.startup_status == (
+            "Your settings file was damaged. A copy was kept as settings.json.bad "
+            "and the readable settings were restored."),
+            f"the status bar said so as the window opened ({self.startup_status!r})")
+        bad = self.data_dir / 'settings.json.bad'
+        self.check(bad.exists() and bad.read_bytes() == DAMAGED_SETTINGS,
+                   "the damaged file was kept, byte for byte, as settings.json.bad")
+        try:
+            import json
+            rewritten = json.loads((self.data_dir / 'settings.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            rewritten = None
+        self.check(isinstance(rewritten, dict), "settings.json was rewritten as valid JSON")
+
     def close_log(self):
         import logging
         logger = logging.getLogger('bulk_pdf_generator')
@@ -312,7 +448,7 @@ class Run:
                    f"exactly {len(students)} PDF files in the output folder (found {len(pdfs)})")
         leftovers = sorted(p.name for p in self.out_dir.iterdir() if p.suffix != '.pdf')
         self.check(not leftovers, f"no part-written files left behind ({leftovers or 'none'})")
-        for name, sid, dob, day, approved, state, code in students:
+        for name, sid, dob, day, approved, state, code, medication, assessed in students:
             match = [p for p in pdfs if p.name.startswith(name.split('’')[0].split(' ')[0])]
             if len(match) != 1:
                 self.check(False, f"one output file for {name} (found {len(match)})")
@@ -328,6 +464,8 @@ class Run:
                 'DOB_Day': str(day),
                 'State': state,
                 'Code': code,
+                'Medication': medication,                       # "None" stays None
+                'Assessed_On': assessed.strftime('%d/%m/%Y'),   # a real date cell
             }
             bad = {k: (str(values.get(k)), v) for k, v in expect.items()
                    if str(values.get(k)) != v}
@@ -335,8 +473,13 @@ class Run:
             box_ok = (box not in ('None', '/Off', 'Off')) if ticked else box in ('None', '/Off', 'Off')
             if not box_ok:
                 bad['Approved'] = (box, 'ticked' if ticked else 'not ticked')
-            self.check(not bad, f"{match[0].name}: all 7 fields correct"
+            self.check(not bad, f"{match[0].name}: all {FIELD_COUNT} fields correct"
                        + (f" (wrong: {bad})" if bad else ''))
+
+        if self.mode != 'cancel':
+            named_nan = [p.name for p in pdfs if p.name.startswith('Nan_00999_')]
+            self.check(len(named_nan) == 1,
+                       f"the student named Nan has a PDF named for them ({named_nan or 'none'})")
 
     def inspect_log(self):
         log = self.data_dir / 'app.log'
@@ -345,13 +488,25 @@ class Run:
             return
         text = log.read_text(encoding='utf-8', errors='replace')
         self.check('BulkPDFGenerator started' in text, "app.log is this run's log")
-        leaked = [v for row in STUDENTS for v in (row[0], row[0].split()[0], row[1], row[6])
-                  if v in text]
+        leaked = [v for v in private_values() if v in text]
         self.check(not leaked, f"no student data in app.log (found: {leaked or 'none'})")
+        self.check(str(self.scratch) not in text and self.xlsx.name not in text,
+                   "no folder or file name in app.log")
+        if self.mode == 'refused':
+            self.check(text.count('Spreadsheet not loaded: SpreadsheetError') == 3,
+                       "app.log has one line per refused file, with the kind of error only")
+        if self.mode == 'damaged-settings':
+            self.check('Settings repaired' in text, "app.log records the settings repair")
+            self.check(text.index('BulkPDFGenerator started') < text.find('Settings repaired'),
+                       "logging started before settings were loaded")
+            self.check(SCHOOL_IN_DAMAGED_SETTINGS not in text,
+                       "nothing from the damaged settings file is in app.log")
 
     TITLES = {'analyse': 'Analyse, Load, Generate',
               'no-analyse': 'Load, Generate (no Analyse step)',
-              'cancel': 'Cancel during the batch'}
+              'cancel': 'Cancel during the batch',
+              'refused': 'Unreadable spreadsheets, then Load, Generate',
+              'damaged-settings': 'Start with a damaged settings.json'}
 
     def report(self):
         """Print this pass's checks. Returns the number that failed."""

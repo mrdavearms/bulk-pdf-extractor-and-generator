@@ -12,16 +12,19 @@ No test was deleted, skipped or weakened.
 
 | Status | Tests |
 | --- | --- |
-| unchanged | 72 |
+| unchanged | 70 |
 | retargeted | 10 |
-| replaced | 0 |
+| replaced | 2 |
 | **Total** | **82** |
 
 - **unchanged**: the test's text is the same as before Stage 1.
 - **retargeted**: the test was edited so it also reads the code's new home.
   Each was proved by breaking the rule in the new location, running the test,
   recording the failing line, and restoring the file.
-- **replaced**: none.
+- **replaced**: two, during the Stage 2.5 wiring of stream B (decision 8). The
+  spreadsheet read moved from `load_data_tab3` to `data_loading.load_table`, so
+  a test reading `load_data_tab3` for `read_csv` text read nothing. Each now
+  loads a real file through `load_data_tab3` and checks what the app holds.
 
 ## Why most tests needed no change
 
@@ -51,7 +54,7 @@ are unchanged; the three that read the naming statements were retargeted.
 | `test_auto_update.py::test_startup_update_path_is_nonmodal` | The start-up update check reports its result inline, never in a message box. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator._maybe_auto_check_update`, `pdf_generator.py: BulkPDFGenerator._show_startup_update_result`, which did not move. |
 | `test_auto_update.py::test_startup_update_check_is_backgrounded` | The start-up update check runs on a background thread. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator._maybe_auto_check_update`, which did not move. |
 | `test_auto_update.py::test_startup_update_respects_daily_throttle` | The start-up update check runs at most once a day. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator._maybe_auto_check_update`, which did not move. |
-| `test_data_fidelity.py::TestCsvLeadingZeroPreservation::test_csv_load_matches_excel_dtype_str` | The CSV branch of load_data_tab3 must pass dtype=str to pd.read_csv. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_data_tab3`, which did not move. |
+| `test_data_fidelity.py::TestCsvLeadingZeroPreservation::test_csv_load_matches_excel_dtype_str` | Every CSV cell loads as text (was: the CSV branch of load_data_tab3 must pass dtype=str to pd.read_csv). | replaced (Stage 2.5, stream B wiring) | Now a behaviour test: loads a CSV through `load_data_tab3` and checks every cell is a `str`, with leading zeros, a date and `10.50` as typed. Broke the rule (removed `dtype=str` from `pd.read_csv` in `data_loading.read_csv_table`), ran the test, restored the file. It failed with: `AssertionError: Lists differ: [123, 45] != ['00123', '00045']` |
 | `test_data_fidelity.py::TestPdfReaderClosedInLoadData::test_load_data_closes_reader_in_finally` | The PdfReader opened in load_data_tab3 must be closed in a finally block. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_data_tab3`, which did not move. |
 | `test_data_fidelity.py::TestFallbackPathDateConversion::test_fallback_path_passes_data_type` | The else-branch in _generate_single_pdf must resolve a data_type. | unchanged | Test text untouched. It now reads `generation.py: _generate_single_pdf` through the old name. Broke the rule (split the `format_value_tab3(...)` call so `data_type` fell on the next line, in `generation.py`), ran the test, restored the file. It failed with: `AssertionError: 'data_type' not found in 'value = self.format_value_tab3(' : format_value_tab3 must receive a data_type arg so Excel-serial dates convert in the fallback …` |
 | `test_data_fidelity.py::TestGenerationRowLookupByLabel::test_uses_loc_not_iloc_for_row_lookup` | Generation looks rows up by index label (.loc), not position (.iloc), so it can never fill the wrong row. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.run_generation_tab3`. The text this test looks for stayed in `run_generation_tab3` when the naming statements were taken out; the test passes. |
@@ -60,7 +63,7 @@ are unchanged; the three that read the naming statements were retargeted.
 | `test_generation_perf.py::TestReaderHoistedOutOfLoop::test_run_generation_opens_reader_once` | The template PDF is opened once per batch, in run_generation_tab3. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.run_generation_tab3`. The text this test looks for stayed in `run_generation_tab3` when the naming statements were taken out; the test passes. |
 | `test_generation_perf.py::TestErrorSurfacing::test_run_generation_collects_error_details` | Per-row errors are collected during generation. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.run_generation_tab3`. The text this test looks for stayed in `run_generation_tab3` when the naming statements were taken out; the test passes. |
 | `test_generation_perf.py::TestErrorSurfacing::test_completion_dialog_shows_error_details` | Per-row errors are shown to the teacher when generation finishes. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.generation_complete_tab3`, which did not move. |
-| `test_gui_audit_fixes.py::TestWindowsCsvEncoding::test_csv_fallback_is_cp1252_everywhere` | Excel on Windows writes cp1252, not latin-1. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_data_tab3`, which did not move. |
+| `test_gui_audit_fixes.py::TestWindowsCsvEncoding::test_csv_fallback_is_cp1252_everywhere` | Excel on Windows writes cp1252, not latin-1, for the data and the headings. | replaced (Stage 2.5, stream B wiring) | Now a behaviour test: loads a cp1252 CSV through `load_data_tab3` and checks the curly quotes and dash in the cells, in the column names and in the duplicate-heading warning. Broke the rule (changed the fallback in `data_loading._csv_text` from `cp1252` to `latin-1`), ran the test, restored the file. It failed with: `AssertionError: Lists differ: ['Surname', 'Carer\x92s name', 'carer\x92s name'] != ['Surname', 'Carer’s name', 'carer’s name']` |
 | `test_gui_audit_fixes.py::TestTemplateDoesNotBleedOntoAnotherPdf::test_analyze_drops_template_for_a_different_pdf` | A saved template's settings are only applied to the PDF they were made for (analysis). | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.analyze_pdf_fields`, which did not move. |
 | `test_gui_audit_fixes.py::TestTemplateDoesNotBleedOntoAnotherPdf::test_template_load_reanalyses_when_fields_are_for_another_pdf` | A saved template's settings are only applied to the PDF they were made for (template load). | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_template_config`, which did not move. |
 | `test_gui_audit_fixes.py::TestTemplateLoadWithMissingPdf::test_missing_pdf_is_an_error_not_a_success` | Loading a template whose PDF is missing reports an error, not success. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_template_config`, which did not move. |
@@ -143,3 +146,24 @@ break-and-restore check was run on them:
 - `test_update_check.py::TestCertificateFallback::test_windows_tries_system_store_first`: removed the Windows branch of the trust-store order in `updates._ssl_contexts`. Failed with: `AssertionError: Lists differ: ['/Users/davidarmstrong/Antigravity/VCAA_P[62 chars]None] != [None, '/Users/davidarmstrong/Antigravity/[62 chars]pem']`
 - `test_mapping_integrity.py::test_find_duplicate_headers`: disabled the duplicate check in `data_loading.find_duplicate_headers`. Failed with: `AssertionError: assert [] == ['Name']`
 - `test_audit_2026_11.py::TestUpdateLinkStaysOnThisRepo::test_foreign_manifest_url_is_replaced`: removed the repository check on the manifest link in `updates.check_for_update`. Failed with: `AssertionError: 'file:///C:/Windows/System32/calc.exe' != 'https://github.com/mrdavearms/bulk-pdf-extractor-and-generator/releases/latest'`
+
+## Stage 2.5 wiring (25 December 2026)
+
+### Source-text tests added
+
+These are new, so they are not in the counts above. Each was seen failing
+before the wiring it guards was written.
+
+| Test | Rule it guards | Reads |
+| --- | --- | --- |
+| `test_wiring_c.py::TestCallbackErrors::test_main_installs_the_hooks_before_the_build_check_takes_over` | `main()` installs the crash hooks before the window exists, and sets the Tk callback handler before `smoke_mode.run` swaps in its own. | `pdf_generator.py: main` |
+| `test_wiring_c.py::TestCaughtErrorsAreLoggedSafely::test_every_handler_logs_the_safe_summary` (7 cases) | Each `except` that ends a button press logs `diagnostics.safe_summary`, never the error. Five of the seven also have a behaviour test beside it. | `pdf_generator.py`: `load_template_config`, `analyze_pdf_fields`, `_render_preview_at_zoom`, `export_mapping_file`, `save_template_config`, `load_data_tab3`, `run_generation_tab3` |
+| `test_wiring_c.py::TestCaughtErrorsAreLoggedSafely::test_nothing_hands_a_caught_error_to_the_logger` | No `logger.exception(` and no `exc_info=` in `pdf_generator.py`. | `pdf_generator.py` (whole file) |
+| `test_wiring_b.py::TestAStudentCalledNan::test_no_blank_test_compares_with_the_word_nan` | No blank test in `pdf_generator.py` compares a cell with the word "nan" (a student can be called Nan). Two behaviour tests beside it check the preview and the validation list. | `pdf_generator.py` (whole module) |
+
+### Source-text tests replaced
+
+The two rows marked "replaced" in the table above. Both replacements keep the
+old test's name and were written by the wiring builder, so under decision 8 a
+reviewer that did not write them still needs to confirm each guards the same
+rule.

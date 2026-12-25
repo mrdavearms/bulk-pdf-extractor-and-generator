@@ -19,17 +19,28 @@ class TestCsvLeadingZeroPreservation(unittest.TestCase):
     """CSV load must use dtype=str so leading-zero IDs survive (C1)."""
 
     def test_csv_load_matches_excel_dtype_str(self):
-        """The CSV branch of load_data_tab3 must pass dtype=str to pd.read_csv."""
-        from pdf_generator import BulkPDFGenerator
-        import inspect
-        source = inspect.getsource(BulkPDFGenerator.load_data_tab3)
-        csv_reads = [line for line in source.split('\n') if 'read_csv' in line]
-        self.assertTrue(len(csv_reads) >= 1,
-                        "Expected at least one pd.read_csv call in load_data_tab3")
-        for line in csv_reads:
-            self.assertIn('dtype=str', line,
-                          f"pd.read_csv must pass dtype=str to preserve leading "
-                          f"zeros and prevent date re-formatting: {line.strip()}")
+        """Every cell of a CSV that load_data_tab3 loads is text, as on the
+        Excel path: leading zeros stay, and no number or date is re-formatted.
+
+        A behaviour test. It replaces one that read load_data_tab3's source
+        for pd.read_csv(dtype=str); the read now lives in data_loading.
+        """
+        from tests.test_loading_spreadsheets import _app, _load
+        with tempfile.TemporaryDirectory() as tmp:
+            csv = Path(tmp) / 'students.csv'
+            csv.write_bytes(('Surname,Student ID,Date of Birth,Year\n'
+                             'Quill-Fixture,00123,2010-04-21,9\n'
+                             'Reed-Fixture,00045,40544,10.50\n').encode('utf-8-sig'))
+            app = _app(Path(tmp), csv)
+            boxes = _load(app)
+        self.assertFalse(boxes.showerror.called, boxes.showerror.call_args)
+        df = app.df
+        self.assertEqual(list(df['Student ID']), ['00123', '00045'])
+        self.assertEqual(list(df['Date of Birth']), ['2010-04-21', '40544'])
+        self.assertEqual(list(df['Year']), ['9', '10.50'])
+        for column in df.columns:
+            for value in df[column]:
+                self.assertIsInstance(value, str, f"{column}: {value!r}")
 
     def test_csv_dtype_str_actually_preserves_leading_zeros(self):
         """Documentation test: confirms the pandas behaviour the fix relies on."""
