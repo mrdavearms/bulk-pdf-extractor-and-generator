@@ -6,14 +6,28 @@ Moved unchanged from pdf_generator.py, which still re-exports every name.
 import sys
 import tkinter as tk
 import ttkbootstrap as ttk
-from tkinter import messagebox
 from datetime import datetime
 
 from generation import _guess_data_type
 from theme import COLORS, font
 
 
-class SchoolSetupDialog(tk.Toplevel):
+class _SaysProblemsInline:
+    """A dialog that says what to fix in a line of its own.
+
+    A message box over a dialog can open behind it on macOS, invisible but
+    still modal, and freeze the app.
+    """
+
+    problem_text = ''   # what the line last said
+
+    def _show_problem(self, text):
+        self.problem_text = text
+        if hasattr(self, 'problem_label'):   # no window (tests)
+            self.problem_label.config(text=text)
+
+
+class SchoolSetupDialog(_SaysProblemsInline, tk.Toplevel):
     """One-time dialog to capture school name and academic year."""
 
     def __init__(self, parent, current_name: str = "", current_year: str = ""):
@@ -89,7 +103,13 @@ class SchoolSetupDialog(tk.Toplevel):
             current_year = str(datetime.now().year)
         self.year_var = tk.StringVar(value=current_year)
         year_entry = ttk.Entry(form, textvariable=self.year_var, width=10)
-        year_entry.pack(anchor=tk.W, pady=(0, 16))
+        year_entry.pack(anchor=tk.W, pady=(0, 8))
+        self._name_entry, self._year_entry = name_entry, year_entry
+
+        # What to fix, when Save is pressed with something missing.
+        self.problem_label = tk.Label(
+            self, text="", font=font(10), fg=C['error'], bg=C['bg_elevated'])
+        self.problem_label.pack(fill=tk.X, padx=40)
 
         # Save button
         ttk.Button(
@@ -122,19 +142,21 @@ class SchoolSetupDialog(tk.Toplevel):
         name = self.name_var.get().strip()
         year = self.year_var.get().strip()
         if not name:
-            messagebox.showwarning("Required", "Please enter your school name.",
-                                   parent=self)
+            self._show_problem("Enter your school name, then press Save.")
+            if hasattr(self, '_name_entry'):
+                self._name_entry.focus_set()
             return
         if not year:
-            messagebox.showwarning("Required", "Please enter the academic year.",
-                                   parent=self)
+            self._show_problem("Enter the academic year, then press Save.")
+            if hasattr(self, '_year_entry'):
+                self._year_entry.focus_set()
             return
         self.result_name = name
         self.result_year = year
         self.destroy()
 
 
-class TemplateNameDialog(tk.Toplevel):
+class TemplateNameDialog(_SaysProblemsInline, tk.Toplevel):
     """Dialog for naming a template before analysis."""
 
     def __init__(self, parent, suggested_name: str):
@@ -205,9 +227,15 @@ class TemplateNameDialog(tk.Toplevel):
             style='Elevated.TRadiobutton',
         ).pack(anchor=tk.W, pady=2)
 
+        # What to fix, when Analyze is pressed with no name.
+        self.problem_label = tk.Label(
+            self, text="", font=font(10), fg=C['error'], bg=C['bg_elevated'])
+        self.problem_label.pack(fill=tk.X, padx=40, pady=(8, 0))
+        self._name_entry = name_entry
+
         # Buttons
         button_frame = tk.Frame(self, bg=C['bg_elevated'])
-        button_frame.pack(pady=20, fill=tk.X, padx=40)
+        button_frame.pack(pady=(8, 20), fill=tk.X, padx=40)
 
         ttk.Button(
             button_frame,
@@ -241,7 +269,9 @@ class TemplateNameDialog(tk.Toplevel):
     def on_save(self):
         self.result = self.name_var.get().strip()
         if not self.result:
-            messagebox.showwarning("Invalid Name", "Please enter a template name.")
+            self._show_problem("Enter a name for this template, then press Analyze.")
+            if hasattr(self, '_name_entry'):
+                self._name_entry.focus_set()
             return
         self.destroy()
 
@@ -268,7 +298,7 @@ def _field_type_detail(field) -> str:
     return detail
 
 
-class FieldTypeAuditDialog(tk.Toplevel):
+class FieldTypeAuditDialog(_SaysProblemsInline, tk.Toplevel):
     """Dialog for reviewing and setting field types and data types."""
 
     DATA_TYPE_OPTIONS = ['Text', 'Number', 'Date (DD/MM/YYYY)']
@@ -424,9 +454,15 @@ class FieldTypeAuditDialog(tk.Toplevel):
                 length_entry.config(state='disabled')
             self.length_entries.append((length_entry, length_var))
 
+        # What to fix, when Apply is pressed with a length missing.
+        self.problem_label = tk.Label(
+            self, text="", font=font(10), fg=C['error'], bg=C['bg_elevated'],
+            anchor=tk.W, justify=tk.LEFT, wraplength=680)
+        self.problem_label.pack(fill=tk.X, padx=30)
+
         # Buttons
         btn_frame = tk.Frame(self, bg=C['bg_elevated'])
-        btn_frame.pack(pady=15, fill=tk.X, padx=30)
+        btn_frame.pack(pady=(6, 15), fill=tk.X, padx=30)
 
         ttk.Button(btn_frame, text="Skip — keep current types",
                    command=self.on_skip, bootstyle='outline-primary').pack(side=tk.LEFT)
@@ -470,13 +506,10 @@ class FieldTypeAuditDialog(tk.Toplevel):
                 entry, var = self.length_entries[i]
                 length_str = var.get().strip()
                 if not length_str or not length_str.isdigit() or int(length_str) < 1:
-                    messagebox.showwarning(
-                        "Invalid Length",
-                        f"Field '{field.field_name}' is set to Text-Combed "
-                        f"but has no valid character length.\n\n"
-                        f"Please enter a positive number.",
-                        parent=self,
-                    )
+                    self._show_problem(
+                        f"{field.field_name} is set to Text-Combed but has no "
+                        "length. Type how many boxes it has, as a number, then "
+                        "press Apply.")
                     entry.focus_set()
                     return
 

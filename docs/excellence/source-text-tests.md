@@ -66,7 +66,7 @@ are unchanged; the three that read the naming statements were retargeted.
 | `test_gui_audit_fixes.py::TestWindowsCsvEncoding::test_csv_fallback_is_cp1252_everywhere` | Excel on Windows writes cp1252, not latin-1, for the data and the headings. | replaced (Stage 2.5, stream B wiring) | Now a behaviour test: loads a cp1252 CSV through `load_data_tab3` and checks the curly quotes and dash in the cells, in the column names and in the duplicate-heading warning. Broke the rule (changed the fallback in `data_loading._csv_text` from `cp1252` to `latin-1`), ran the test, restored the file. It failed with: `AssertionError: Lists differ: ['Surname', 'Carer\x92s name', 'carer\x92s name'] != ['Surname', 'Carer’s name', 'carer’s name']` |
 | `test_gui_audit_fixes.py::TestTemplateDoesNotBleedOntoAnotherPdf::test_analyze_drops_template_for_a_different_pdf` | A saved template's settings are only applied to the PDF they were made for (analysis). | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.analyze_pdf_fields`, which did not move. |
 | `test_gui_audit_fixes.py::TestTemplateDoesNotBleedOntoAnotherPdf::test_template_load_reanalyses_when_fields_are_for_another_pdf` | A saved template's settings are only applied to the PDF they were made for (template load). | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_template_config`, which did not move. |
-| `test_gui_audit_fixes.py::TestTemplateLoadWithMissingPdf::test_missing_pdf_is_an_error_not_a_success` | Loading a template whose PDF is missing reports an error, not success. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.load_template_config`, which did not move. |
+| `test_gui_audit_fixes.py::TestTemplateLoadWithMissingPdf::test_missing_pdf_is_an_error_not_a_success` | Loading a template whose PDF is missing reports an error, not success. | unchanged in Stage 1; markers changed in step S2 (see below) | Reads `pdf_generator.py: BulkPDFGenerator.load_template_config`, which did not move. |
 | `test_gui_audit_fixes.py::TestOutputFilenameUsesTemplateName::test_ctx_template_name_comes_from_tab1_name` | The output file name uses the template name from Tab 1. | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.start_generation_tab3`, which did not move. |
 | `test_gui_audit_fixes.py::TestScrollableFrameFollowsWindowWidth::test_canvas_configure_resizes_the_embedded_frame` | Scrollable content follows the window width. | unchanged | Test text untouched. `inspect.getsourcefile` shows it now reads `widgets.py: ScrollableFrame.__init__`, `widgets.py: ScrollableFrame._fit_content_width`, the moved code itself (text-identical to before the move), not a stub. |
 | `test_gui_audit_fixes.py::TestScrollableFrameFollowsWindowWidth::test_tab3_status_text_is_not_on_the_template_row` | Tab 3's status text does not share a row with the template picker (it pushed Browse off screen). | unchanged | Reads `pdf_generator.py: BulkPDFGenerator.setup_tab3_generate`, which did not move. |
@@ -167,3 +167,29 @@ The two rows marked "replaced" in the table above. Both replacements keep the
 old test's name and were written by the wiring builder, so under decision 8 a
 reviewer that did not write them still needs to confirm each guards the same
 rule.
+
+## Step S2 (no message boxes)
+
+One source-text test asserted message-box text and was changed under the S2
+rule (an assertion that a box was shown becomes an assertion that the same
+message is shown inline, and nothing else). The full list of tests changed in
+that step, with old and new assertions, is in
+[s2-changed-tests.md](s2-changed-tests.md).
+
+| Test | Rule it guards | Old markers | New markers | Proof |
+| --- | --- | --- | --- | --- |
+| `test_gui_audit_fixes.py::TestTemplateLoadWithMissingPdf::test_missing_pdf_is_an_error_not_a_success` | Loading a template whose PDF is missing reports an error, not success. | `messagebox.showinfo("Template Loaded"` after the existence check, with `showerror` between | `f"Loaded the template {self.current_template.template_name}. "` after the existence check, with `self._notify_template(` + `'error',` between | Broke the rule (the missing-PDF message's kind set to `'success'`), ran the test, restored the file. It failed with: `AssertionError: "self._notify_template(\n                    'error'," not found in 'os.path.exists(pdf_path): …` |
+
+New source-text tests added in steps S2 and S4 (each sits beside behaviour
+tests of the same rule):
+
+| Test | Rule it guards | Reads |
+| --- | --- | --- |
+| `test_s2_inline_messages.py::test_no_message_box_call_is_left` (2 cases) | No `messagebox.<name>(...)` call in `pdf_generator.py` or `dialogs.py` (read as a syntax tree, so a comment that mentions one does not count). | `pdf_generator.py`, `dialogs.py` (whole files) |
+| `test_s2_inline_messages.py::test_the_dialogs_no_longer_import_the_message_box` | `dialogs.py` does not mention `messagebox`. | `dialogs.py` (whole module) |
+| `test_s2_inline_messages.py::TestTheStrips::test_each_tab_has_one_in_its_pinned_bar` | Each of the three working tabs builds a `StatusStrip` in its pinned bar; the Analyse one sits above its buttons. | `pdf_generator.py`: `setup_tab1_analyze`, `setup_tab2_mapping`, `setup_tab3_generate` |
+| `test_s2_inline_messages.py::TestTheStrips::test_the_map_tab_has_a_pinned_bar_like_the_other_two` | The Map tab is a page with a pinned action bar. | `pdf_generator.py: setup_ui` |
+| `test_s2_inline_messages.py::TestTheStrips::test_a_question_puts_the_keyboard_on_its_button` | A question asked in a strip moves keyboard focus to its button, and its buttons use the quiet outline style. | `widgets.py: StatusStrip.show` |
+| `test_s2_inline_messages.py::TestDialogs::test_each_dialog_has_a_line_for_the_message` (3 cases) | Each dialog builds an error-coloured line for its own messages. | `dialogs.py`: the three dialogs' `__init__` |
+| `test_s7_background_load.py::TestTheLoadButton::test_it_is_wired_to_the_background_read` | The Load button calls `load_pressed_tab3`, the path that reads on a worker thread. Behaviour tests beside it press that method. | `pdf_generator.py: setup_tab3_generate` |
+| `test_s7_background_load.py::TestTheLoadButton::test_the_worker_touches_no_window_and_no_pymupdf` | The worker that reads the spreadsheet uses `data_loading.load_table` and `_post_to_ui` only: no Tk, no PyMuPDF. A behaviour test beside it checks the read runs off the main thread and the checks run on it. | `pdf_generator.py: _read_spreadsheet_tab3` |

@@ -53,14 +53,17 @@ from theme import (
     bind_treeview_hover, STRIP_FRAME, STRIP_LABEL,
 )
 from markdown_renderer import load_and_render
+import combine_pdf
 import data_loading
 import diagnostics
 import generation
+import preflight
+import run_summary
 import smoke_mode
 from generation import (
     _DATE_KEYWORDS, MIN_EXCEL_DATE_SERIAL, MAX_EXCEL_DATE_SERIAL, _guess_data_type,
 )
-from widgets import ScrollableFrame
+from widgets import ScrollableFrame, StatusStrip
 from dialogs import (
     SchoolSetupDialog, TemplateNameDialog, FieldTypeAuditDialog, _field_type_detail,
 )
@@ -81,6 +84,19 @@ IDENTIFIER_PATTERNS = {
 CRYPTIC_FIELD_RE = re.compile(r'^(Text|Field|Box|Untitled)\d+$', re.IGNORECASE)
 
 
+def _open_in_system(path):
+    """Open a folder or file with whatever the computer uses for it."""
+    try:
+        if sys.platform == 'darwin':
+            subprocess.run(['open', path], check=False)
+        elif sys.platform == 'win32':
+            os.startfile(path)
+        else:
+            subprocess.run(['xdg-open', path], check=False)
+    except Exception:
+        pass  # failing to open it is non-critical
+
+
 def _same_path(a, b) -> bool:
     """True when two path strings name the same file (case/separator tolerant)."""
     if not a or not b:
@@ -96,10 +112,27 @@ class BulkPDFGenerator:
     _generating = False          # True from Generate until the batch has ended
     _cancel_requested = False    # set by Cancel / "Stop and close"; the worker checks it between rows
     _generation_thread = None
+    _loading = False             # True while the Load button's worker reads the spreadsheet
+    _load_token = 0              # goes up with every read begun or abandoned; a late result is dropped
     _strip_state = ('info', '')  # (kind, text) last shown in the Generate tab's status strip
     _load_counts = None          # (rows, ready, to check) from the last preview
     _validation_notes = 0        # notes under Validation beyond the per-row ones
     _review_offer_tab3 = False   # the "Review field types" line is showing
+    _strip_buttons = ()          # (label, command) pairs shown in the strip for a question
+    _check_counts = None         # (ready, with a problem, to check) among the rows last checked
+    _checked_key = None          # the rows that check covered
+    _check_error_rows = frozenset()   # spreadsheet rows whose PDF would lose something
+    _row_marks = {}              # {spreadsheet row: 'error_row' | 'warning_row'} for the record list
+    _all_row_marks = None        # the same, from the last check of every row
+    _recheck_after = None        # id of the pending re-check, while rows are being clicked
+    _results_showing = False     # the last batch's result is still on screen
+    # What the Analyse and Map tabs' strips last said, by tab: (kind, text).
+    # Replaced, never changed in place, so apps do not share it.
+    _notices = {}
+    # What the last batch left beside its PDFs: the summary workbook's path,
+    # the combined PDF's path, and whether a combined PDF was asked for but
+    # could not be made. None until a batch has run.
+    _run_files = {'summary': None, 'combined': None, 'combine_failed': False}
     _preconfigured_fields = frozenset()
 
     # How long "Stop and close" waits for the PDF being written to finish.
@@ -514,15 +547,15 @@ class BulkPDFGenerator:
         self.tab0_frame = ttk.Frame(self.notebook)
         self.notebook.add(self.tab0_frame, text="  Getting Started  ")
 
-        # Tabs 1-3 use ScrollableFrame. Tabs 1 and 3 sit in a page with an
-        # action bar pinned to the bottom, so Save Template / Generate are
-        # always on screen instead of 400px+ down a scrolling page.
+        # Tabs 1-3 use ScrollableFrame, each in a page with an action bar
+        # pinned to the bottom, so the status strip and Save Template /
+        # Generate are always on screen instead of 400px+ down a scrolling page.
         self.tab1_page, self.tab1_container, self.tab1_actions = self._make_page_with_action_bar()
-        self.tab2_container = ScrollableFrame(self.notebook)
+        self.tab2_page, self.tab2_container, self.tab2_actions = self._make_page_with_action_bar()
         self.tab3_page, self.tab3_container, self.tab3_actions = self._make_page_with_action_bar()
 
         self.notebook.add(self.tab1_page, text="  1  Analyze Template  ")
-        self.notebook.add(self.tab2_container, text="  2  Map Fields  ")
+        self.notebook.add(self.tab2_page, text="  2  Map Fields  ")
         self.notebook.add(self.tab3_page, text="  3  Generate PDFs  ")
 
         # About tab scrolls too: on a 1366x768 laptop its card is taller
@@ -889,6 +922,26 @@ class BulkPDFGenerator:
             text=f"A new version ({latest}) is available.")
         self._update_banner.pack(fill=tk.X, before=self._content_frame)
 
+    def _notify(self, where, kind, text, buttons=(), focus=None):
+        """Say something inline on a tab, in place of a message box.
+
+        where is 'analyse' or 'map' (the Generate tab has _set_strip_tab3).
+        kind is 'success', 'warning', 'error' or 'info' and must match what
+        the words say. The state is kept on the app as well, so it can be
+        read without a window.
+        """
+        self._notices = dict(self._notices, **{where: (kind, text)})
+        strip = getattr(self, f'status_strip_{where}', None)
+        if strip is not None:
+            strip.show(kind, text, tuple(buttons), focus)
+
+    def _notify_template(self, kind, text):
+        """About a saved template: it is loaded from the Analyse tab and from
+        the Generate tab, so say it on both."""
+        self._notify('analyse', kind, text)
+        if not self._generating:
+            self._set_strip_tab3(kind, text)
+
     def update_status(self, message, level='info'):
         """Update the status bar message."""
         color_map = {
@@ -1069,6 +1122,12 @@ class BulkPDFGenerator:
         self.preview_generator = None
         self._preview_renderer: Optional[PreviewRenderer] = None
 
+        # What just happened on this tab, where a message box used to open.
+        self.status_strip_analyse = StatusStrip(self.tab1_actions)
+        self.status_strip_analyse.pack(fill=tk.X, pady=(0, 6))
+        self._notify('analyse', 'info',
+                     "Choose a PDF form, then press Analyze Fields.")
+
         # Action buttons row — pinned below the scrolling body
         action_frame = tk.Frame(self.tab1_actions, bg=COLORS['bg_base'])
         action_frame.pack(fill=tk.X)
@@ -1131,13 +1190,14 @@ class BulkPDFGenerator:
                 # Generate tab with nothing analysed.
                 self.update_status(
                     f"Template '{template.template_name}': its PDF was not found", 'error')
-                messagebox.showerror(
-                    "PDF Not Found",
-                    f"The template '{template.template_name}' points to a PDF that "
-                    f"no longer exists:\n\n{pdf_path}\n\n"
-                    "It may have been moved or renamed. Browse to the PDF on Tab 1 "
-                    "and click Analyze Fields to re-create the template.",
-                )
+                # The file name only: the folder can name a person.
+                pdf_name = os.path.basename(str(pdf_path or '').replace('\\', '/'))
+                self._notify_template(
+                    'error',
+                    f"The template {template.template_name} was not loaded: its PDF"
+                    + (f", {pdf_name}," if pdf_name else "")
+                    + " is no longer where it was. Choose the PDF with Browse on the "
+                      "Analyze Template tab and press Analyze Fields.")
                 return
             self.current_template = template
             self.pdf_template_path.set(self.current_template.pdf_path)
@@ -1221,7 +1281,10 @@ class BulkPDFGenerator:
             self.update_status(f"Template loaded: {self.current_template.template_name}", 'success')
             self.header_status.config(text=f"Template: {self.current_template.template_name}")
             self.status_template.config(text=self.current_template.template_name)
-            messagebox.showinfo("Template Loaded", f"Loaded template: {self.current_template.template_name}")
+            self._notify_template(
+                'success',
+                f"Loaded the template {self.current_template.template_name}. "
+                "Choose your spreadsheet, then press Load & Preview Data.")
 
             # Switch to Tab 2 or 3
             self.notebook.select(3)  # Go to Generate tab
@@ -1230,19 +1293,24 @@ class BulkPDFGenerator:
             # error.detail holds key names only; str(error) holds the file's path.
             self.logger.warning("Template not loaded (%s): %s", error.kind, error.detail)
             self.update_status(f"Failed to load template", 'error')
-            messagebox.showerror("Error", f"Failed to load template:\n{error.user_message}")
+            self._notify_template(
+                'error', f"The template was not loaded. {error.user_message}".rstrip())
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Load template failed: %s", crash_summary)
             self.update_status(f"Failed to load template", 'error')
-            messagebox.showerror("Error", f"Failed to load template:\n{str(e)}")
+            self._notify_template(
+                'error', "The template was not loaded. Something went wrong while "
+                         "reading it. The details are in app.log.")
 
     def analyze_pdf_fields(self):
         """Analyze PDF fields and detect combed fields."""
         pdf_path = self.pdf_template_path.get()
 
         if not pdf_path or not os.path.exists(pdf_path):
-            messagebox.showerror("Error", "Please select a valid PDF template file.")
+            self._notify('analyse', 'error',
+                         "The PDF form could not be found. Choose it with Browse, "
+                         "then press Analyze Fields.")
             return
 
         # A template only ever describes the PDF it was saved from. Drop it
@@ -1279,13 +1347,10 @@ class BulkPDFGenerator:
                 self.update_status(
                     "This PDF has no fillable form fields — it may be a scanned "
                     "or flattened form", 'warning')
-                messagebox.showwarning(
-                    "No Fillable Fields",
-                    "This PDF has no fillable form fields.\n\n"
-                    "It may be a scanned or 'flattened' form. You'll need a "
-                    "version with real form fields — try asking whoever issued "
-                    "it for a fillable copy.",
-                )
+                self._notify(
+                    'analyse', 'warning',
+                    "This PDF has no fillable form fields. It may be a scanned or "
+                    "'flattened' form. Ask whoever issued it for a fillable copy.")
                 return
 
             # Show field type audit dialog
@@ -1296,22 +1361,30 @@ class BulkPDFGenerator:
             self.notebook.tab(2, state='normal')
             self._auto_map_fields()
             self._refresh_tab2_mappings()
+            self._notify(
+                'analyse', 'success',
+                f"Found {total} {'field' if total == 1 else 'fields'} in "
+                f"{os.path.basename(pdf_path)}. Check them below, then go to "
+                "Map Fields or Generate PDFs.")
 
         except PDFPasswordProtected:
             self._close_preview_generator()
             self.update_status("PDF is password-protected", 'error')
-            messagebox.showerror(
-                "Password-Protected PDF",
-                "This PDF is protected with a password and can't be opened.\n\n"
-                "Open it in Acrobat, save an unprotected copy, and try again.",
-            )
+            self._notify(
+                'analyse', 'error',
+                "This PDF is protected with a password and can't be opened. "
+                "Open it in Acrobat, save an unprotected copy, and try again.")
             return
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Analyse PDF failed: %s", crash_summary)
             self._close_preview_generator()  # Guarantee cleanup on error
-            self.update_status(f"Analysis failed: {str(e)}", 'error')
-            messagebox.showerror("Error", f"Failed to analyze PDF:\n{str(e)}")
+            # The error's own words can quote the file's path: not shown.
+            self.update_status("The PDF could not be read", 'error')
+            self._notify(
+                'analyse', 'error',
+                "This PDF could not be read. Check that it opens in a PDF "
+                "viewer, then choose it again.")
 
     def _compute_analysis(self, pdf_path, template_name) -> int:
         """Read a PDF's fields with guessed types. Opens no dialog.
@@ -1509,8 +1582,7 @@ class BulkPDFGenerator:
         if self._review_field_types():
             self._refresh_tab2_mappings()
             if self.df is not None:
-                self.validate_data_tab3()
-                self._show_load_summary_tab3()
+                self._mapping_edited()
 
     def display_analyzed_fields(self):
         """Display analyzed fields in the table."""
@@ -1586,6 +1658,7 @@ class BulkPDFGenerator:
             field.data_type = new_value
             _safe_destroy()
             self.display_analyzed_fields()
+            self._mapping_edited()      # a date field is checked as a date
 
         def _on_escape(e=None):
             _safe_destroy()
@@ -1698,7 +1771,9 @@ class BulkPDFGenerator:
         All cells have wrap-text formatting applied.
         """
         if not self.analyzed_fields:
-            messagebox.showwarning("No Data", "Please analyze a PDF template first.")
+            self._notify('analyse', 'warning',
+                         "There is nothing to export yet. Choose a PDF form and press "
+                         "Analyze Fields first.")
             return
 
         template_name = self.template_name_var.get() or "template"
@@ -1936,12 +2011,16 @@ class BulkPDFGenerator:
             # show them in the mapping tab so the two never disagree.
             self._refresh_tab2_mappings()
             self.update_status(f"Mapping file saved: {os.path.basename(filepath)}", 'success')
-            messagebox.showinfo("Export Successful", f"Mapping file saved to:\n{filepath}")
+            self._notify('analyse', 'success',
+                         f"The mapping file was saved as {os.path.basename(filepath)}.")
 
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Export mapping failed: %s", crash_summary)
-            messagebox.showerror("Error", f"Failed to export mapping file:\n{str(e)}")
+            self._notify(
+                'analyse', 'error',
+                "The mapping file could not be saved. If a file with that name is "
+                "open in Excel, close it and try again, or save it somewhere else.")
 
     def smart_guess_excel_column(self, pdf_field_name: str) -> str:
         """Normalise a PDF field name for matching against Excel columns.
@@ -1965,12 +2044,16 @@ class BulkPDFGenerator:
     def save_template_config(self):
         """Save template configuration to JSON."""
         if not self.analyzed_fields:
-            messagebox.showwarning("No Data", "Please analyze a PDF template first.")
+            self._notify('analyse', 'warning',
+                         "There is nothing to save yet. Choose a PDF form and press "
+                         "Analyze Fields first.")
             return
 
         template_name = self.template_name_var.get()
         if not template_name:
-            messagebox.showwarning("No Name", "Please provide a template name.")
+            self._notify('analyse', 'warning',
+                         "This template has no name. Press Analyze Fields again and "
+                         "give it one, then save.")
             return
 
         try:
@@ -2028,8 +2111,10 @@ class BulkPDFGenerator:
             # Note if custom mappings were included
             mapping_note = ""
             if field_excel_columns:
-                mapping_note = "\n\nIncludes your custom field mappings."
-            messagebox.showinfo("Saved", f"Template configuration saved to:\n{config_path}{mapping_note}")
+                mapping_note = ", with your column mappings"
+            self._notify(
+                'analyse', 'success',
+                f"The template was saved as {os.path.basename(config_path)}{mapping_note}.")
 
             # Refresh recent templates
             self.populate_recent_templates()
@@ -2037,7 +2122,10 @@ class BulkPDFGenerator:
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Save template failed: %s", crash_summary)
-            messagebox.showerror("Error", f"Failed to save template config:\n{str(e)}")
+            self._notify(
+                'analyse', 'error',
+                "The template could not be saved. Check that the templates folder "
+                "can be written to, then try again.")
 
     # ========== TAB 2: MAP FIELDS ==========
 
@@ -2124,14 +2212,20 @@ class BulkPDFGenerator:
         scroll.pack(fill=tk.BOTH, expand=True)
         self._tab2_mapping_frame = scroll.scrollable_frame
 
-        # ── Buttons ────────────────────────────────────────────────────
-        btn_frame = tk.Frame(container, bg=C['bg_base'])
-        btn_frame.pack(fill=tk.X, pady=(SPACING['element_gap'], 0))
+        # ── Pinned below the scrolling body, as on the other two tabs ──
+        # What just happened on this tab, where a message box used to open.
+        self.status_strip_map = StatusStrip(self.tab2_actions)
+        self.status_strip_map.pack(fill=tk.X, pady=(0, 6))
+        self._notify('map', 'info',
+                     "Each PDF field is filled from the column chosen beside it.")
+
+        btn_frame = tk.Frame(self.tab2_actions, bg=C['bg_base'])
+        btn_frame.pack(fill=tk.X)
 
         self._tab2_auto_btn = ttk.Button(
             btn_frame,
             text="Auto-Map All",
-            command=lambda: self._auto_map_fields(overwrite=True),
+            command=self.auto_map_all_tab2,
             bootstyle='outline-primary',
             state=tk.DISABLED,
         )
@@ -2409,6 +2503,7 @@ class BulkPDFGenerator:
             fg=COLORS['success'] if mapped else COLORS['text_tertiary'],
         )
         self._update_mapping_status()
+        self._mapping_edited()
 
     def _auto_map_fields(self, overwrite: bool = False):
         """Fill in field→column mappings by matching names.
@@ -2448,11 +2543,30 @@ class BulkPDFGenerator:
 
         self._refresh_tab2_mappings()
 
+    def auto_map_all_tab2(self):
+        """The "Auto-Map All" button: match every field again by name."""
+        self._auto_map_fields(overwrite=True)
+        self._mapping_edited()
+        total = len(self.analyzed_fields)
+        mapped = sum(1 for f in self.analyzed_fields if f.excel_column)
+        if mapped == total:
+            self._notify('map', 'success',
+                         f"Matched all {total} fields to a column by name.")
+        else:
+            self._notify(
+                'map', 'warning',
+                f"Matched {mapped} of {total} fields to a column by name. Choose a "
+                f"column for the other {total - mapped}, or leave them blank on the PDF.")
+
     def _clear_all_mappings(self):
         """Reset all field→Excel column mappings to unset."""
         for field in self.analyzed_fields:
             field.excel_column = None
         self._refresh_tab2_mappings()
+        self._mapping_edited()
+        self._notify('map', 'info',
+                     "All mappings were cleared. Press Auto-Map All to match them "
+                     "again by name.")
 
     def _update_mapping_status(self):
         """Update the 'X of Y fields mapped' status label in Tab 2."""
@@ -2533,7 +2647,7 @@ class BulkPDFGenerator:
         btn_row.pack(fill=tk.X, pady=(SPACING['element_gap'], 0))
         # The filled button until data is loaded; after that Generate is the
         # one filled button and this becomes the quiet outline.
-        self.load_btn_tab3 = ttk.Button(btn_row, text="Load & Preview Data", command=self.load_data_tab3, bootstyle='primary')
+        self.load_btn_tab3 = ttk.Button(btn_row, text="Load & Preview Data", command=self.load_pressed_tab3, bootstyle='primary')
         self.load_btn_tab3.pack()
 
         # Shown after the form was read automatically (no Analyse press):
@@ -2553,6 +2667,11 @@ class BulkPDFGenerator:
 
         # Six lines and a scrollbar: at three lines with none, eight of nine
         # warnings were out of sight.
+        # The count line: how many of the selected rows are ready, and how
+        # many are not. Always in view above the list.
+        self.check_count_strip_tab3 = StatusStrip(validation_inner)
+        self.check_count_strip_tab3.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
+        self.check_count_strip_tab3.show('info', "Nothing has been checked yet.")
         validation_scroll = ttk.Scrollbar(validation_inner, orient=tk.VERTICAL)
         validation_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.validation_text_tab3 = tk.Text(
@@ -2573,6 +2692,7 @@ class BulkPDFGenerator:
         validation_scroll.config(command=self.validation_text_tab3.yview)
         self.validation_text_tab3.tag_configure('ok', foreground=COLORS['success'])
         self.validation_text_tab3.tag_configure('check', foreground=COLORS['warning'])
+        self.validation_text_tab3.tag_configure('problem', foreground=COLORS['error'])
         # Keep a reference for pack_forget compatibility
         self.validation_frame_tab3 = validation_inner.master.master
 
@@ -2612,20 +2732,19 @@ class BulkPDFGenerator:
         # ── Status strip: the one place that says what just happened ──
         # Load result, validation summary, progress and the final result,
         # coloured by what the words say (success, warning, error or info).
-        self.status_strip_tab3 = ttk.Frame(self.tab3_actions, style=STRIP_FRAME['info'])
+        self.status_strip_tab3 = StatusStrip(self.tab3_actions)
         self.status_strip_tab3.pack(fill=tk.X, pady=(0, 6))
         self.results_open_btn_tab3 = ttk.Button(
             self.status_strip_tab3, text="Open Output Folder",
             command=self._open_last_output_folder,
             bootstyle='outline-primary',
         )   # packed on the right of the strip once a batch has written files
-        self.status_strip_label_tab3 = ttk.Label(
-            self.status_strip_tab3, text="", style=STRIP_LABEL['info'],
-            anchor=tk.W, justify=tk.LEFT, width=1)
-        self.status_strip_label_tab3.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.status_strip_label_tab3.bind(
-            '<Configure>', lambda e: e.widget.configure(wraplength=max(e.width - 24, 100))
-            if str(e.widget.cget('wraplength')) != str(max(e.width - 24, 100)) else None)
+        self.results_summary_btn_tab3 = ttk.Button(
+            self.status_strip_tab3, text="Open summary",
+            command=self._open_last_summary,
+            bootstyle='outline-primary',
+        )   # beside it, when the batch left a run summary
+        self.status_strip_label_tab3 = self.status_strip_tab3.label
         # The batch summary is the strip's text.
         self.results_summary_tab3 = self.status_strip_label_tab3
 
@@ -2672,6 +2791,15 @@ class BulkPDFGenerator:
 
         self._last_output_folder = None
 
+        # Off by default and kept for the session only: it is not a setting.
+        self.combine_var_tab3 = tk.BooleanVar(value=False)
+        # The bar is the page colour, not a white card.
+        ttk.Style().configure('Page.TCheckbutton', background=COLORS['bg_base'])
+        self.combine_check_tab3 = ttk.Checkbutton(
+            self.tab3_actions, text="Also make one combined PDF for printing",
+            variable=self.combine_var_tab3, style='Page.TCheckbutton')
+        self.combine_check_tab3.pack(pady=(2, 4))
+
         # Generate Button (large CTA)
         self.generate_btn_tab3 = ttk.Button(
             self.tab3_actions,
@@ -2688,18 +2816,19 @@ class BulkPDFGenerator:
 
     # ── Generate tab: status strip and run display ──
 
-    def _set_strip_tab3(self, kind, text):
+    def _set_strip_tab3(self, kind, text, buttons=(), focus=None):
         """Show text in the Generate tab's status strip.
 
         kind is 'success', 'warning', 'error' or 'info' and must match what
-        the words say. The state is kept on the app as well, so it can be
-        read without a window.
+        the words say. buttons is a list of (label, command) for a question
+        asked in the strip; any later message takes them away. The state is
+        kept on the app as well, so it can be read without a window.
         """
         self._strip_state = (kind, text)
+        self._strip_buttons = tuple(buttons)
         if not hasattr(self, 'status_strip_tab3'):
             return   # no window (tests)
-        self.status_strip_tab3.configure(style=STRIP_FRAME[kind])
-        self.status_strip_label_tab3.configure(style=STRIP_LABEL[kind], text=text)
+        self.status_strip_tab3.show(kind, text, buttons, focus)
 
     def _set_status_bar(self, message, level='info'):
         """update_status, for code that also runs without a window."""
@@ -2712,6 +2841,7 @@ class BulkPDFGenerator:
         Run at the start of every load, so "9 PDFs created" never sits above
         "Generate PDFs for 39 Records".
         """
+        self._results_showing = False
         if not hasattr(self, 'results_frame_tab3'):
             return   # no window (tests)
         self.results_frame_tab3.pack_forget()
@@ -2719,34 +2849,47 @@ class BulkPDFGenerator:
         self.progress_label_tab3.config(text='')
         if hasattr(self, 'results_open_btn_tab3'):
             self.results_open_btn_tab3.pack_forget()
+        if hasattr(self, 'results_summary_btn_tab3'):
+            self.results_summary_btn_tab3.pack_forget()
 
     def _show_run_controls_tab3(self, running: bool):
         """Show the progress bar and Cancel while a batch runs; hide them after."""
         if not hasattr(self, 'progress_frame_tab3'):
             return   # no window (tests)
+        if hasattr(self, 'combine_check_tab3'):
+            # The choice was read when the batch began; ticking it now would do nothing.
+            self.combine_check_tab3.config(state=tk.DISABLED if running else tk.NORMAL)
         if running:
             self.cancel_btn_tab3.config(state=tk.NORMAL, text="Cancel")
-            self.progress_frame_tab3.pack(fill=tk.X, before=self.generate_btn_tab3)
+            self.progress_frame_tab3.pack(
+                fill=tk.X, before=getattr(self, 'combine_check_tab3', self.generate_btn_tab3))
         else:
             self.progress_frame_tab3.pack_forget()
 
-    def _show_results_panel_tab3(self, detail_text, open_folder: bool):
+    def _show_results_panel_tab3(self, detail_text, open_folder: bool,
+                                 open_summary: bool = False):
         """Put the detail list under the strip, above the Generate button."""
         # Eight lines where the window has room, five on a short laptop
         # screen; either way the list scrolls.
+        self._results_showing = True
         roomy = self.root.winfo_height() >= 760
         self.results_detail_tab3.config(state=tk.NORMAL, height=8 if roomy else 5)
         self.results_detail_tab3.delete(1.0, tk.END)
         self.results_detail_tab3.insert(1.0, detail_text)
         self.results_detail_tab3.config(state=tk.DISABLED)
         if open_folder:
-            self.results_open_btn_tab3.pack(side=tk.RIGHT, padx=(8, 8), pady=4)
+            self.results_open_btn_tab3.pack(side=tk.RIGHT, padx=(4, 8), pady=4)
         else:
             self.results_open_btn_tab3.pack_forget()
-        # `before=` keeps the panel above the Generate button — a bare pack()
-        # would append it to the bottom of the tab, below the button.
-        self.results_frame_tab3.pack(fill=tk.X, pady=(0, SPACING['element_gap']),
-                                     before=self.generate_btn_tab3)
+        if open_summary:
+            self.results_summary_btn_tab3.pack(side=tk.RIGHT, padx=(8, 4), pady=4)
+        else:
+            self.results_summary_btn_tab3.pack_forget()
+        # `before=` keeps the panel above the tick box and the Generate button —
+        # a bare pack() would append it to the bottom of the tab, below the button.
+        self.results_frame_tab3.pack(
+            fill=tk.X, pady=(0, SPACING['element_gap']),
+            before=getattr(self, 'combine_check_tab3', self.generate_btn_tab3))
 
     def _offer_field_type_review(self, show: bool):
         """Show or hide the inline "Review field types" line."""
@@ -2769,6 +2912,12 @@ class BulkPDFGenerator:
         self.df = None
         self.selected_rows = {}
         self._load_counts = None
+        self._check_counts = None
+        self._checked_key = None
+        self._check_error_rows = frozenset()
+        self._row_marks = {}
+        if hasattr(self, 'check_count_strip_tab3'):
+            self.check_count_strip_tab3.show('info', "Nothing has been checked yet.")
         self._offer_field_type_review(False)
         if hasattr(self, 'tree_tab3'):
             for item in self.tree_tab3.get_children():
@@ -2793,21 +2942,55 @@ class BulkPDFGenerator:
     def _show_load_summary_tab3(self):
         """Say in the strip and the status bar what the last load found."""
         name = os.path.basename(self.excel_file_path.get())
-        counts = self._load_counts
-        if counts is None:
+        if self._load_counts is None:
             rows = len(self.df) if self.df is not None else 0
-            ready = to_check = None
         else:
-            rows, ready, to_check = counts
+            rows = self._load_counts[0]
         loaded = f"Loaded {rows} {'row' if rows == 1 else 'rows'} from {name}"
-        text = loaded + ('.' if ready is None else f": {ready} ready, {to_check} to check.")
+        kind, checked = self._check_summary_tab3()
+        text = f"{loaded}. {checked}".rstrip()
+        self._set_strip_tab3(kind, text)
+        self._set_status_bar(loaded, kind)
+
+    @staticmethod
+    def check_count_line(ready, problems, to_check):
+        """The count line for the check before generating."""
+        if not (ready or problems or to_check):
+            return "No rows are selected."
+        parts = [f"{ready} {'row' if ready == 1 else 'rows'} ready."]
+        if problems == 1:
+            parts.append("1 row has a problem that will change what is printed.")
+        elif problems:
+            parts.append(f"{problems} rows have problems that will change what is printed.")
+        if to_check == 1:
+            parts.append("1 row has something to check.")
+        elif to_check:
+            parts.append(f"{to_check} rows have something to check.")
+        return " ".join(parts)
+
+    def _check_summary_tab3(self):
+        """(kind, text) for the strip: the count line and any notes.
+
+        kind follows the content: a problem that changes what is printed is
+        'error', anything to check is 'warning', a clean check is 'success'.
+        """
         notes = self._validation_notes
+        if self._check_counts is None:      # nothing has been checked
+            text, problems, to_check = "", 0, 0
+        else:
+            ready, problems, to_check = self._check_counts
+            text = self.check_count_line(ready, problems, to_check)
+            if not (ready or problems or to_check):
+                to_check = 1                # "No rows are selected." is not good news
         if notes:
             text += (" Also read the note under Validation." if notes == 1
                      else f" Also read the {notes} notes under Validation.")
-        kind = 'warning' if (to_check or self._validation_notes) else 'success'
-        self._set_strip_tab3(kind, text)
-        self._set_status_bar(loaded, kind)
+        kind = 'error' if problems else 'warning' if (to_check or notes) else 'success'
+        return kind, text.strip()
+
+    def _show_check_summary_tab3(self):
+        """Put the check's count line in the strip."""
+        self._set_strip_tab3(*self._check_summary_tab3())
 
     def _get_preview_fields(self) -> list:
         """Return the list of PDFField objects to use as dynamic preview columns.
@@ -2877,6 +3060,9 @@ class BulkPDFGenerator:
         )
         if filepath:
             self.pdf_template_path.set(filepath)
+            self._abandon_read_tab3(
+                "The PDF form was changed while the spreadsheet was being read. "
+                "Press Load & Preview Data to load it again.")
 
     def select_excel_tab3(self):
         """Select Excel file in Tab 3."""
@@ -2886,6 +3072,9 @@ class BulkPDFGenerator:
         )
         if filepath:
             self.excel_file_path.set(filepath)
+            self._abandon_read_tab3(
+                "The spreadsheet was changed while the last one was being read. "
+                f"Press Load & Preview Data to load {os.path.basename(filepath)}.")
 
     def select_output_dir_tab3(self):
         """Select output directory for generated PDFs."""
@@ -2988,71 +3177,112 @@ class BulkPDFGenerator:
         dialog.wait_window()
         return result['choice']
 
-    def load_data_tab3(self):
-        """Load Excel data for Tab 3 (original functionality)."""
-        pdf_path = self.pdf_template_path.get()
-        excel_path = self.excel_file_path.get()
+    def load_pressed_tab3(self):
+        """The Load button: read the spreadsheet without freezing the window."""
+        self.load_data_tab3(background=True)
 
-        if self._generating:
-            # The batch on screen belongs to the data already loaded.
-            self._set_strip_tab3(
-                'warning', "PDFs are still being created. Wait for them to "
-                           "finish, or press Cancel, before loading again.")
-            return
+    def load_data_tab3(self, background=False, _read=None):
+        """Load the spreadsheet for Tab 3 and show it.
 
-        # Whatever happens next, the last batch's result no longer describes
-        # what is on screen.
-        self._clear_run_display_tab3()
+        Called plainly, the file is read before this returns (the build check
+        and the tests rely on that). With background=True, the Load button,
+        the strip says "Reading <file name>...", Load and Generate go off, and
+        the file is read on a worker thread: a big workbook takes seconds and
+        the window used to freeze. The worker hands back
+        _read = (token, pdf_path, excel_path, result) and this runs again on
+        the main thread to finish. Only the read itself is off the main
+        thread: analysis (PyMuPDF), the sheet picker and the preview are not.
+        """
+        if _read is None:
+            pdf_path = self.pdf_template_path.get()
+            excel_path = self.excel_file_path.get()
 
-        # Validate paths
-        if not pdf_path or not os.path.exists(pdf_path):
-            self._load_failed_tab3("The PDF form could not be found. Choose it "
-                                   "with Browse, then load again.")
-            messagebox.showerror("Error", "Please select a valid PDF template file.")
-            return
+            if self._generating:
+                # The batch on screen belongs to the data already loaded.
+                self._set_strip_tab3(
+                    'warning', "PDFs are still being created. Wait for them to "
+                               "finish, or press Cancel, before loading again.")
+                return
+            if self._loading:
+                return   # one read at a time; the strip already says "Reading..."
 
-        if not excel_path or not os.path.exists(excel_path):
-            self._load_failed_tab3("The spreadsheet could not be found. Choose it "
-                                   "with Browse, then load again.")
-            messagebox.showerror("Error", "Please select a valid Excel data file.")
-            return
+            # Whatever happens next, the last batch's result no longer describes
+            # what is on screen.
+            self._clear_run_display_tab3()
 
-        # Read the form's fields now if this PDF has not been analysed in
-        # this session, so checkboxes, dropdowns and dates are filled as what
-        # they are. Before the columns are matched below, and never for a
-        # form that is already analysed.
-        if self._pdf_needs_analysis(pdf_path):
-            if not self._analyse_for_generate(pdf_path):
+            # Validate paths
+            if not pdf_path or not os.path.exists(pdf_path):
+                self._load_failed_tab3("The PDF form could not be found. Choose it "
+                                       "with Browse, then load again.")
+                return
+
+            if not excel_path or not os.path.exists(excel_path):
+                self._load_failed_tab3("The spreadsheet could not be found. Choose it "
+                                       "with Browse, then load again.")
+                return
+
+            # Read the form's fields now if this PDF has not been analysed in
+            # this session, so checkboxes, dropdowns and dates are filled as what
+            # they are. Before the columns are matched below, and never for a
+            # form that is already analysed.
+            if self._pdf_needs_analysis(pdf_path):
+                if not self._analyse_for_generate(pdf_path):
+                    return
+        else:
+            token, pdf_path, excel_path, result = _read
+            if token != self._load_token or self._closing:
+                return   # a later load took over, or the window is closing
+            background = True
+            self._end_loading_tab3()
+            if (self.pdf_template_path.get() != pdf_path
+                    or self.excel_file_path.get() != excel_path):
+                self._set_strip_tab3(
+                    'info', "The files were changed while the spreadsheet was being "
+                            "read. Press Load & Preview Data to load them.")
                 return
 
         try:
-            # Load PDF and get field names. Close the reader as soon as the
-            # field-name strings are hoisted out — pypdf 6.x keys are plain
-            # str but values are pypdf.generic objects that need the open
-            # file handle, so never store fields.values() past the close.
-            # Without this finally block the template PDF stays locked on
-            # Windows until the app exits or GC runs.
-            reader = PdfReader(pdf_path)
-            try:
-                fields = reader.get_fields()
-                self.pdf_fields = list(fields.keys()) if fields else []
-            finally:
-                reader.close()
+            if _read is None:
+                # Load PDF and get field names. Close the reader as soon as the
+                # field-name strings are hoisted out — pypdf 6.x keys are plain
+                # str but values are pypdf.generic objects that need the open
+                # file handle, so never store fields.values() past the close.
+                # Without this finally block the template PDF stays locked on
+                # Windows until the app exits or GC runs.
+                reader = PdfReader(pdf_path)
+                try:
+                    fields = reader.get_fields()
+                    self.pdf_fields = list(fields.keys()) if fields else []
+                finally:
+                    reader.close()
 
-            if not self.pdf_fields:
-                self._load_failed_tab3("This PDF has no fillable form fields.")
-                messagebox.showerror("Error", "The PDF template has no fillable form fields.")
-                return
+                if not self.pdf_fields:
+                    self._load_failed_tab3("This PDF has no fillable form fields.")
+                    return
 
-            # Load the spreadsheet. data_loading keeps words like "None" and
-            # "N/A" as text, reads UTF-16 CSVs, and raises SpreadsheetError
-            # with a plain sentence when the file cannot be read. It uses no
-            # Tk; the sheet picker runs here, on the main thread.
-            loaded = data_loading.load_table(excel_path)
+                # Load the spreadsheet. data_loading keeps words like "None" and
+                # "N/A" as text, reads UTF-16 CSVs, and raises SpreadsheetError
+                # with a plain sentence when the file cannot be read. It uses no
+                # Tk, so the Load button reads it on a worker thread.
+                if background:
+                    self._read_in_background_tab3(pdf_path, excel_path)
+                    return
+                loaded = data_loading.load_table(excel_path)
+            elif isinstance(result, Exception):
+                raise result        # what the worker caught: reported below
+            else:
+                loaded = result
             if loaded.df is None:                       # several sheets: ask which
+                # The sheet picker is a window: main thread only.
                 chosen_sheet = self._pick_excel_sheet(loaded.sheet_names)
                 if chosen_sheet is None:
+                    if background:
+                        self._set_strip_tab3(
+                            'info', "No sheet was chosen, so nothing was loaded.")
                     return  # User cancelled the dialog
+                if background:
+                    self._read_in_background_tab3(pdf_path, excel_path, chosen_sheet)
+                    return
                 loaded = data_loading.load_table(excel_path, sheet=chosen_sheet)
             self.df = loaded.df
             self._duplicate_headers = loaded.duplicate_headers
@@ -3075,6 +3305,10 @@ class BulkPDFGenerator:
 
             # Validate and show preview
             self._load_counts = None
+            self._check_counts = None
+            self._checked_key = None
+            self._row_marks = {}
+            self._all_row_marks = None
             self.validate_data_tab3()
             self.show_preview_tab3()
 
@@ -3096,13 +3330,61 @@ class BulkPDFGenerator:
             self.logger.warning("Spreadsheet not loaded: %s", type(e).__name__)
             self._load_failed_tab3(
                 f"{os.path.basename(excel_path)} could not be loaded. {e}")
-            messagebox.showerror("Error", f"Failed to load data:\n{e}")
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Load data failed: %s", crash_summary)
             self._load_failed_tab3(
                 f"{os.path.basename(excel_path)} could not be loaded.")
-            messagebox.showerror("Error", f"Failed to load data:\n{str(e)}")
+
+    def _read_in_background_tab3(self, pdf_path, excel_path, sheet=None):
+        """Main thread: say "Reading...", switch the buttons off, start the worker."""
+        self._load_token += 1
+        self._loading = True
+        name = os.path.basename(excel_path)
+        self._set_strip_tab3('info', f"Reading {name}...")
+        self._set_status_bar(f"Reading {name}...")
+        if hasattr(self, 'load_btn_tab3'):
+            self.load_btn_tab3.config(state=tk.DISABLED)
+        self.generate_btn_tab3.config(state=tk.DISABLED)
+        threading.Thread(
+            target=self._read_spreadsheet_tab3,
+            args=(self._load_token, pdf_path, excel_path, sheet),
+            daemon=True,     # a read still running never keeps the app open
+        ).start()
+
+    def _read_spreadsheet_tab3(self, token, pdf_path, excel_path, sheet):
+        """Worker thread: read the file and hand the result to the main thread.
+
+        pandas and openpyxl only. Whatever goes wrong is handed back too, and
+        reported by load_data_tab3 exactly as for a plain call. Nothing is
+        posted once the window is closing.
+        """
+        try:
+            if sheet is None:
+                result = data_loading.load_table(excel_path)
+            else:
+                result = data_loading.load_table(excel_path, sheet=sheet)
+        except Exception as e:
+            result = e
+        self._post_to_ui(self.load_data_tab3, False, (token, pdf_path, excel_path, result))
+
+    def _end_loading_tab3(self):
+        """Main thread: the read is over (or abandoned); Load comes back on."""
+        self._loading = False
+        if hasattr(self, 'load_btn_tab3'):
+            self.load_btn_tab3.config(state=tk.NORMAL)
+        # Rows loaded earlier are still listed: they can be generated again.
+        if (self.df is not None and not self._generating
+                and any(item['selected'] for item in self.selected_rows.values())):
+            self.generate_btn_tab3.config(state=tk.NORMAL)
+
+    def _abandon_read_tab3(self, message):
+        """A different file was chosen while one was being read: drop that read."""
+        if not self._loading:
+            return
+        self._load_token += 1        # the late result will not match
+        self._end_loading_tab3()
+        self._set_strip_tab3('info', message)
 
     # Moved to generation.py and data_loading.py; same functions under their
     # old names.
@@ -3110,9 +3392,72 @@ class BulkPDFGenerator:
     find_duplicate_headers = staticmethod(data_loading.find_duplicate_headers)
     row_is_blank = staticmethod(data_loading.row_is_blank)
 
-    def validate_data_tab3(self):
-        """Validate data for Tab 3."""
+    def _selected_indices_tab3(self):
+        """Index labels of the rows that will be generated.
+
+        Straight after a load nothing is in the record list yet and every row
+        is about to be selected, so that case is every row.
+        """
+        if not self.selected_rows:
+            return list(self.df.index)
+        return [item['index'] for item in self.selected_rows.values() if item['selected']]
+
+    def _run_preflight_tab3(self, indices):
+        """The check before generating, for the rows with these index labels.
+
+        Returns preflight findings. They quote cell values, so they go on
+        screen only and are never logged. A check that fails must not stop a
+        load: it is logged by type name and counts as no findings.
+        """
+        if not indices or not self.analyzed_fields:
+            return []
+        try:
+            rows = self.df.loc[indices]         # keeps the index: row numbers stay right
+            names = None
+            settings = getattr(self, 'settings', None)
+            if settings is not None:            # no settings: no window (tests)
+                ctx = {
+                    'template_name': (self.template_name_var.get().strip()
+                                      or (self.current_template.template_name
+                                          if self.current_template else '')
+                                      or 'Form'),
+                    'school_name': settings.school_name or "School",
+                    'school_year': settings.school_year or str(datetime.now().year),
+                }
+                critical = [f for f in self.analyzed_fields if f.is_critical]
+                # The name generation would give each PDF, before any "(n)".
+                names = [generation.build_output_name(ctx, row, idx, critical)[2]
+                         for idx, row in rows.iterrows()]
+            return preflight.run_preflight(
+                rows, self.analyzed_fields, output_names=names,
+                encodable=generation.can_draw, format_value=self.format_value_tab3)
+        except Exception as e:
+            self.logger.error("Check before generating failed: %s", type(e).__name__)
+            return []
+
+    @staticmethod
+    def _marks_from(findings):
+        """{spreadsheet row: 'error_row' or 'warning_row'} for the record list."""
+        marks = {}
+        for finding in findings:
+            if finding.severity == 'error':
+                marks[finding.row] = 'error_row'
+            else:
+                marks.setdefault(finding.row, 'warning_row')
+        return marks
+
+    def validate_data_tab3(self, selection_only=False):
+        """Check the selected rows and show the result under Validation.
+
+        The required-field check and the check before generating
+        (preflight.py) share one list: a count line, then one line per
+        finding in row order, then notes about the form as a whole.
+        selection_only says nothing but the selection has changed since the
+        last check, so what is known about the unticked rows still holds.
+        """
         warnings = []
+        indices = self._selected_indices_tab3()
+        chosen = set(indices)
 
         # Build critical-field lookup: {display_name: excel_column or None}.
         # An unmapped critical field is left blank at generation, so it counts
@@ -3123,9 +3468,17 @@ class BulkPDFGenerator:
         }
 
         # Check each row for critical fields
+        checked = []                # index labels of the non-blank rows checked
+        every_row = []              # ... and of every non-blank row
+        missing_shown = set()       # (spreadsheet row, field) already listed below
+        missing_rows = set()
         for idx, row in self.df.iterrows():
             if self.row_is_blank(row):
                 continue   # same rule as the preview, so the counts agree
+            every_row.append(idx)
+            if idx not in chosen:
+                continue
+            checked.append(idx)
             row_warnings = []
             row_dict = {str(col).lower(): val for col, val in row.items()}
 
@@ -3135,8 +3488,12 @@ class BulkPDFGenerator:
                     row_warnings.append(display_name)
 
             if row_warnings:
+                excel_row = data_loading.excel_row_number(idx)
+                missing_rows.add(excel_row)
+                if len(warnings) < 10:
+                    missing_shown.update((excel_row, name) for name in row_warnings)
                 # Use the first dynamic preview column value as row identifier
-                row_label = f'Row {data_loading.excel_row_number(idx)}'
+                row_label = f'Row {excel_row}'
                 if self._preview_columns and self._preview_columns[0].excel_column:
                     first_col = self._preview_columns[0].excel_column.lower()
                     first_val = row_dict.get(first_col, '')
@@ -3144,19 +3501,63 @@ class BulkPDFGenerator:
                         row_label = str(first_val).strip()
                 warnings.append(f"• {row_label}: Missing {', '.join(row_warnings)}")
 
+        # The check before generating, for the same rows. Every row is
+        # checked too when only some are selected, so an unticked row keeps
+        # its colour in the record list.
+        findings = self._run_preflight_tab3(checked)
+        marks = self._marks_from(findings)
+        if len(checked) == len(every_row):
+            self._all_row_marks = dict(marks)
+        elif self._all_row_marks is None or not selection_only:
+            self._all_row_marks = self._marks_from(self._run_preflight_tab3(every_row))
+        selected_rows = {data_loading.excel_row_number(idx) for idx in checked}
+        self._row_marks = {
+            **{row: mark for row, mark in self._all_row_marks.items()
+               if row not in selected_rows},
+            **marks}
+        error_rows = {row for row, mark in marks.items() if mark == 'error_row'}
+        check_rows = (set(marks) | missing_rows) - error_rows
+        self._check_error_rows = frozenset(error_rows)
+        self._check_counts = (len(checked) - len(error_rows) - len(check_rows),
+                              len(error_rows), len(check_rows))
+        self._checked_key = frozenset(checked)
+        # A missing identifier is one line, not two.
+        listed = [f for f in findings
+                  if not (f.code == 'missing_identifier' and (f.row, f.field) in missing_shown)]
+
         # Display warnings
         self.validation_text_tab3.config(state=tk.NORMAL)
         self.validation_text_tab3.delete(1.0, tk.END)
 
+        # Problems that change what is printed come first: the box shows a
+        # few lines at a time and these are the ones that must be seen.
+        problems_listed = [f for f in listed if f.severity == 'error']
+        for n, finding in enumerate(problems_listed):
+            self.validation_text_tab3.insert(
+                tk.END, ("\n" if n else "") + finding.message, 'problem')
         if warnings:
-            warning_text = f"{len(warnings)} record(s) have missing critical fields:\n"
+            warning_text = "\n" if problems_listed else ""
+            warning_text += f"{len(warnings)} record(s) have missing critical fields:\n"
             warning_text += "\n".join(warnings[:10])
             if len(warnings) > 10:
-                warning_text += f"\n... and {len(warnings) - 10} more"
-            self.validation_text_tab3.insert(1.0, warning_text, 'check')
-        else:
+                warning_text += f"\n... and {len(warnings) - 10} more, listed below"
+            self.validation_text_tab3.insert(tk.END, warning_text, 'check')
+        for n, finding in enumerate(f for f in listed if f.severity != 'error'):
             self.validation_text_tab3.insert(
-                1.0, "All records have required fields populated.", 'ok')
+                tk.END, ("\n" if (problems_listed or warnings or n) else "") + finding.message,
+                'check')
+        if not checked:
+            self.validation_text_tab3.insert(
+                tk.END, "No rows are selected. Click a row to select it, or press "
+                        "Select All.", 'check')
+        elif not warnings and not listed:
+            self.validation_text_tab3.insert(
+                tk.END, "Every selected row is ready: nothing was found to fix.", 'ok')
+        if hasattr(self, 'check_count_strip_tab3'):
+            ready, problems, to_check = self._check_counts
+            self.check_count_strip_tab3.show(
+                'error' if problems else 'warning' if (to_check or not checked) else 'success',
+                self.check_count_line(*self._check_counts))
         # Coloured line by line: the "all good" line is green and anything
         # to check is amber, whatever else is in the box.
         note_count = 0
@@ -3292,23 +3693,25 @@ class BulkPDFGenerator:
                 if data_loading.is_blank(val):
                     missing.append(display_name)
 
+            excel_row = data_loading.excel_row_number(idx)
+            mark = self._row_marks.get(excel_row) or ('warning_row' if missing else None)
             if missing:
-                status = f"Missing: {', '.join(missing)}"
                 warning_count += 1
             else:
-                status = "Ready"
                 valid_count += 1
+            status = self._row_status_text(missing, mark)
 
-            # Build tags: alternating rows + status
+            # Build tags: alternating rows, and a colour only for a row that
+            # needs a look. A ready row has none: nine green rows of nine
+            # said nothing.
             row_num = valid_count + warning_count
             row_tag = 'odd' if row_num % 2 else 'even'
-            status_tag = 'warning_row' if missing else 'success_row'
 
             # Insert with dynamic values
-            values = ('', data_loading.excel_row_number(idx)) + tuple(dyn_values) + (status,)
+            values = ('', excel_row) + tuple(dyn_values) + (status,)
             item_id = self.tree_tab3.insert('', tk.END,
                 values=values,
-                tags=(row_tag, status_tag),
+                tags=(row_tag, mark) if mark else (row_tag,),
             )
             # Store mapping of item_id to dataframe index
             self.selected_rows[item_id] = {'index': idx, 'selected': False}
@@ -3316,11 +3719,74 @@ class BulkPDFGenerator:
         # Update summary
         total = valid_count + warning_count
         self._load_counts = (total, valid_count, warning_count)
-        self.summary_label_tab3.config(
-            text=f"Loaded {total} records: {valid_count} ready, {warning_count} with warnings"
-        )
+        # The count of rows ready, with problems and to check is in the strip
+        # and under Validation; this line only says what the list holds.
+        summary = f"{total} {'record' if total == 1 else 'records'} in this spreadsheet."
+        if warning_count:
+            summary += (f" {warning_count} {'has' if warning_count == 1 else 'have'} a blank "
+                        "identifier, shown as Missing.")
+        self.summary_label_tab3.config(text=summary)
 
         self.update_selection_count_tab3()
+
+    @staticmethod
+    def _row_status_text(missing, mark):
+        """The Status column for one row of the record list."""
+        if missing:
+            return f"Missing: {', '.join(missing)}"
+        if mark == 'error_row':
+            return "Problem: see Validation"
+        if mark == 'warning_row':
+            return "Check: see Validation"
+        return "Ready"
+
+    def _apply_row_marks_tab3(self):
+        """Re-colour the record list after a re-check, keeping what is ticked."""
+        tree = self.tree_tab3
+        for item_id, info in self.selected_rows.items():
+            mark = self._row_marks.get(data_loading.excel_row_number(info['index']))
+            values = list(tree.item(item_id, 'values'))
+            was_missing = str(values[-1]).startswith('Missing:')
+            if not was_missing:
+                values[-1] = self._row_status_text(None, mark)
+            mark = mark or ('warning_row' if was_missing else None)
+            tags = [t for t in tree.item(item_id, 'tags')
+                    if t not in ('error_row', 'warning_row', 'success_row')]
+            tree.item(item_id, values=values, tags=tags + [mark] if mark else tags)
+
+    def _schedule_recheck_tab3(self):
+        """Re-run the check shortly after the selection stops changing.
+
+        A check of 500 rows by 60 fields takes over 150 ms, too long to run
+        on every click of a row.
+        """
+        if self.df is None or not hasattr(self, 'validation_text_tab3'):
+            return   # nothing loaded, or no window (tests)
+        if self._recheck_after is not None:
+            self.root.after_cancel(self._recheck_after)
+        self._recheck_after = self.root.after(150, self._recheck_selection_tab3)
+
+    def _recheck_selection_tab3(self, force=False):
+        """Check the rows now selected, unless that is what was last checked.
+
+        force re-checks regardless: a match or a field type has changed.
+        """
+        self._recheck_after = None
+        if self._closing or self.df is None or not hasattr(self, 'validation_text_tab3'):
+            return
+        selected = frozenset(
+            item['index'] for item in self.selected_rows.values() if item['selected'])
+        if not force and selected == self._checked_key:
+            return
+        self.validate_data_tab3(selection_only=not force)
+        self._apply_row_marks_tab3()
+        # A batch on screen, running or finished, keeps the strip.
+        if not self._generating and not self._results_showing:
+            self._show_check_summary_tab3()
+
+    def _mapping_edited(self):
+        """A match or a field type was changed by hand: check the rows again."""
+        self._recheck_selection_tab3(force=True)
 
     def toggle_selection_tab3(self, event):
         """Toggle selection in Tab 3."""
@@ -3335,6 +3801,7 @@ class BulkPDFGenerator:
             self.tree_tab3.item(item, values=current_values)
 
             self.update_selection_count_tab3()
+            self._schedule_recheck_tab3()
 
     def _bulk_update_treeview(self, tree, apply_fn):
         """Detach tree during a bulk item mutation to avoid per-row redraws.
@@ -3368,6 +3835,7 @@ class BulkPDFGenerator:
 
         self._bulk_update_treeview(tree, _apply)
         self.update_selection_count_tab3()
+        self._schedule_recheck_tab3()
 
     def deselect_all_tab3(self):
         """Deselect all in Tab 3 (batched if pack-managed, else plain loop)."""
@@ -3382,6 +3850,7 @@ class BulkPDFGenerator:
 
         self._bulk_update_treeview(tree, _apply)
         self.update_selection_count_tab3()
+        self._schedule_recheck_tab3()
 
     def update_selection_count_tab3(self):
         """Update selection count for Tab 3."""
@@ -3398,24 +3867,27 @@ class BulkPDFGenerator:
             text = "Generate PDF for 1 Record"
         else:
             text = f"Generate PDFs for {selected} Records"
-        ready = selected > 0 and not self._generating
+        ready = selected > 0 and not self._generating and not self._loading
         self.generate_btn_tab3.config(text=text, state=tk.NORMAL if ready else tk.DISABLED)
 
-    def start_generation_tab3(self):
+    def start_generation_tab3(self, confirmed=False):
         """Start PDF generation for Tab 3.
 
         All shared state is snapshot here (main thread) so the worker
         thread never touches tkinter StringVars or mutable instance data.
+        confirmed is True when the teacher has pressed "Generate anyway".
         """
         # One batch at a time. The flag, not the button's state, is what
         # stops a second worker: button state can be changed from elsewhere.
-        if self._generating:
+        if self._generating or self._loading:
             return
 
         # Check if any records are selected
         selected_count = sum(1 for item in self.selected_rows.values() if item['selected'])
         if selected_count == 0:
-            messagebox.showwarning("No Selection", "Please select at least one record to generate.")
+            self._set_strip_tab3(
+                'warning', "No rows are selected. Click a row to select it, or press "
+                           "Select All, then press Generate.")
             return
 
         # The form chosen now must be the form that was analysed. If it was
@@ -3443,6 +3915,16 @@ class BulkPDFGenerator:
                            "Generate again.")
             return
 
+        # Rows whose PDF would lose something (a value cut off, a box left
+        # unticked) do not block the batch: the teacher may know better. They
+        # are asked once, in the strip. Never a message box.
+        if not confirmed:
+            self._recheck_selection_tab3()      # anything still waiting to be checked
+            problems = len(self._check_error_rows)
+            if problems:
+                self._ask_generate_anyway_tab3(problems)
+                return
+
         # ── Snapshot all shared state in the main thread ──
         ctx = {
             'pdf_path': self.pdf_template_path.get(),
@@ -3466,11 +3948,15 @@ class BulkPDFGenerator:
                               or (self.current_template.template_name
                                   if self.current_template else '')
                               or 'Form'),
+            # Ticked on the Generate tab; kept for the session only.
+            'combine': bool(self.combine_var_tab3.get())
+                       if hasattr(self, 'combine_var_tab3') else False,
         }
 
         # Reset progress bar and disable button
         self._generating = True
         self._cancel_requested = False
+        self._run_files = {'summary': None, 'combined': None, 'combine_failed': False}
         self.progress_var_tab3.set(0)
         self.results_frame_tab3.pack_forget()   # clear the previous run's result
         self.generate_btn_tab3.config(state=tk.DISABLED)
@@ -3484,6 +3970,29 @@ class BulkPDFGenerator:
         thread.daemon = True
         self._generation_thread = thread
         thread.start()
+
+    def _ask_generate_anyway_tab3(self, problems):
+        """Ask in the strip whether to generate rows that have problems."""
+        self._clear_run_display_tab3()
+        text = ("1 row has a problem that will change what is printed. Generate anyway?"
+                if problems == 1 else
+                f"{problems} rows have problems that will change what is printed. "
+                f"Generate anyway?")
+        self._set_strip_tab3(
+            'error', text,
+            buttons=[("Generate anyway", self.generate_anyway_tab3),
+                     ("Go back", self.go_back_tab3)],
+            focus=1)        # the keyboard lands on the choice that writes nothing
+
+    def generate_anyway_tab3(self):
+        """"Generate anyway": the problems were read; make the PDFs."""
+        self.start_generation_tab3(confirmed=True)
+
+    def go_back_tab3(self):
+        """"Go back": nothing is written; the check is shown again."""
+        self._show_check_summary_tab3()
+        if hasattr(self, 'validation_text_tab3') and hasattr(self.validation_text_tab3, 'focus_set'):
+            self.validation_text_tab3.focus_set()
 
     def cancel_generation_tab3(self):
         """Cancel: stop after the PDF being written. Files already made stay."""
@@ -3537,6 +4046,8 @@ class BulkPDFGenerator:
                 success_count = 0
                 error_details = []
                 warning_details = []  # advisory notes for rows that DID generate
+                summary_rows = []     # one per selected row, for the run summary
+                created_paths = []    # the PDFs written, in order, for the combined PDF
 
                 critical = [f for f in ctx['analyzed_fields'] if f.is_critical]
                 import time as _time
@@ -3551,6 +4062,14 @@ class BulkPDFGenerator:
                     # and no further files are written.
                     if self._closing or self._cancel_requested:
                         stopped = True
+                        # The rows not reached go in the summary as skipped.
+                        for later in ctx['selected_indices'][i:]:
+                            later_parts = generation.build_output_name(
+                                ctx, ctx['df'].loc[later], later, critical)[0]
+                            summary_rows.append({
+                                'row': data_loading.excel_row_number(later),
+                                'identifier': '_'.join(later_parts),
+                                'status': 'skipped', 'file': '', 'note': ''})
                         break
                     # idx is the DataFrame index *label* captured via iterrows()
                     # in show_preview_tab3, so look up by label (.loc), not by
@@ -3575,6 +4094,13 @@ class BulkPDFGenerator:
                                 f"no value for {', '.join(blank_critical)} — "
                                 f"check this file before sending it")
                         success_count += 1
+                        created_paths.append(output_path)
+                        summary_rows.append({
+                            'row': excel_row, 'identifier': '_'.join(name_parts),
+                            'status': 'check' if row_warnings else 'created',
+                            # The real name on disk, with any "(n)" added.
+                            'file': os.path.basename(output_path),
+                            'note': '; '.join(row_warnings)})
                         status_text = f"Created: {filename}"
                         for w in (row_warnings or []):
                             detail = f"{'_'.join(name_parts)}: {w}"
@@ -3590,6 +4116,9 @@ class BulkPDFGenerator:
                         row_label = '_'.join(name_parts) if name_parts else f'Row_{excel_row}'
                         err_str = str(e)
                         error_details.append(f"{row_label}: {err_str}")
+                        summary_rows.append({
+                            'row': excel_row, 'identifier': '_'.join(name_parts),
+                            'status': 'failed', 'file': '', 'note': err_str})
                         # Exception text can hold the output path, i.e. the name.
                         self.logger.error("Generation failed for spreadsheet row %s: %s",
                                           excel_row, type(e).__name__)
@@ -3602,7 +4131,16 @@ class BulkPDFGenerator:
                         _last_progress_time = _now
                         self._post_to_ui(self.update_progress_tab3, progress, status_text, i+1, total)
 
+                # The run summary: a workbook beside the PDFs saying what
+                # happened to each row. Written for a cancelled batch too, and
+                # when the window is closing, so a batch cut short still
+                # leaves a record of which rows were made.
+                run_files = {'summary': None, 'combined': None, 'combine_failed': False}
+                run_files['summary'] = self._write_run_summary(
+                    output_folder, summary_rows, ctx['template_name'])
+
                 if stopped:
+                    self._post_to_ui(self._note_run_files_tab3, run_files)
                     self._post_to_ui(
                         self._batch_ended_tab3, self.generation_complete_tab3,
                         (success_count, output_folder, error_details, warning_details),
@@ -3613,6 +4151,15 @@ class BulkPDFGenerator:
                 # Always dispatch final 100% progress state
                 self._post_to_ui(self.update_progress_tab3, 100, "Complete", total, total)
 
+                # One combined PDF for printing, when asked for. It is not
+                # one of the N PDFs and is not a row of the summary.
+                if ctx.get('combine') and created_paths and not self._closing:
+                    self._post_to_ui(self._show_combining_tab3)
+                    run_files['combined'] = self._make_combined_pdf(
+                        created_paths, output_folder, ctx['template_name'])
+                    run_files['combine_failed'] = run_files['combined'] is None
+
+                self._post_to_ui(self._note_run_files_tab3, run_files)
                 self._post_to_ui(
                     self._batch_ended_tab3, self.generation_complete_tab3,
                     (success_count, output_folder, error_details, warning_details),
@@ -3626,6 +4173,52 @@ class BulkPDFGenerator:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Generation batch failed: %s", crash_summary)
             self._post_to_ui(self._batch_ended_tab3, self._show_generation_error, (err_msg,))
+
+    def _write_run_summary(self, output_folder, rows, template_name):
+        """Worker thread: write the run summary. Returns its path, or None.
+
+        A summary that cannot be written never changes the batch's result.
+        The rows name students and the error text can hold a path, so only
+        the kind of error is logged.
+        """
+        try:
+            if not os.path.isdir(output_folder):
+                return None
+            return run_summary.write_summary(
+                output_folder, rows, template_name=template_name,
+                generated_at=datetime.now())
+        except Exception as e:
+            self.logger.warning("Run summary not written: %s", type(e).__name__)
+            return None
+
+    def _make_combined_pdf(self, pdf_paths, output_folder, template_name):
+        """Worker thread: join the batch's PDFs into one. Returns its path, or None.
+
+        pypdf only, so this is safe off the main thread. The individual PDFs
+        are already written and are not touched.
+        """
+        try:
+            safe_template = generation._safe(template_name or 'Form')
+            return combine_pdf.combine(
+                pdf_paths,
+                os.path.join(output_folder, f"{safe_template} - all for printing.pdf"))
+        except Exception as e:
+            self.logger.warning("Combined PDF not made: %s", type(e).__name__)
+            return None
+
+    def _show_combining_tab3(self):
+        """Main thread: say the combined PDF is being made."""
+        if self._closing:
+            return
+        self._set_strip_tab3('info', "Making the combined PDF...")
+        if hasattr(self, 'progress_label_tab3'):
+            self.progress_label_tab3.config(text="Making the combined PDF...")
+        if hasattr(self, 'cancel_btn_tab3'):
+            self.cancel_btn_tab3.config(state=tk.DISABLED)   # every PDF is already written
+
+    def _note_run_files_tab3(self, run_files):
+        """Main thread: remember what the batch left beside its PDFs."""
+        self._run_files = dict(run_files)
 
     # Moved to generation.py; same functions under their old names.
     _generate_single_pdf = generation._generate_single_pdf
@@ -3645,15 +4238,14 @@ class BulkPDFGenerator:
         folder = getattr(self, '_last_output_folder', None)
         if not folder or not os.path.isdir(folder):
             return
-        try:
-            if sys.platform == 'darwin':
-                subprocess.run(['open', folder], check=False)
-            elif sys.platform == 'win32':
-                os.startfile(folder)
-            else:
-                subprocess.run(['xdg-open', folder], check=False)
-        except Exception:
-            pass  # failing to open the folder is non-critical
+        _open_in_system(folder)
+
+    def _open_last_summary(self):
+        """Open the last batch's run summary in the spreadsheet program."""
+        path = self._run_files.get('summary')
+        if not path or not os.path.isfile(path):
+            return
+        _open_in_system(path)
 
     def _show_generation_error(self, msg: str):
         """Report a whole-batch failure inline (never a modal — see CLAUDE.md)."""
@@ -3710,9 +4302,25 @@ class BulkPDFGenerator:
 
         kind, summary = self.batch_summary(
             success_count, warning_details, error_details, stopped_of)
+        run_files = self._run_files
+        if run_files['combine_failed']:
+            # Not a failed batch: every student's own PDF is there.
+            summary += " The combined PDF could not be made. The individual PDFs are fine."
+            if kind == 'success':
+                kind = 'warning'
         self._set_strip_tab3(kind, summary)
 
-        detail_lines = [f"Output folder: {output_folder}", ""]
+        detail_lines = [f"Output folder: {output_folder}"]
+        if run_files['summary']:
+            detail_lines.append("A summary of this run was saved as "
+                                f"{os.path.basename(run_files['summary'])}.")
+        if run_files['combined']:
+            detail_lines.append("One combined PDF for printing was saved as "
+                                f"{os.path.basename(run_files['combined'])}.")
+        if run_files['combine_failed']:
+            detail_lines.append(
+                "The combined PDF could not be made. The individual PDFs are fine.")
+        detail_lines.append("")
         if stopped_of is not None:
             detail_lines.append(
                 "The files already created are in the output folder. The other "
@@ -3730,7 +4338,8 @@ class BulkPDFGenerator:
         if not error_details and not warning_details and stopped_of is None:
             detail_lines.append("All records generated cleanly.")
 
-        self._show_results_panel_tab3("\n".join(detail_lines), open_folder=True)
+        self._show_results_panel_tab3("\n".join(detail_lines), open_folder=True,
+                                      open_summary=bool(run_files['summary']))
 
         if error_details:
             self.update_status(

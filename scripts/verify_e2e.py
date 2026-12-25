@@ -10,18 +10,25 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
   2. Opens the real BulkPDFGenerator window (hidden) under a running Tk main
      loop, so the generation worker's root.after() calls behave as they do for
      a teacher. Analyse -> Load data -> Generate, with the field-type dialog
-     answered by its own Apply button.
+     answered by its own Apply button. Load is the real Load button: the
+     file is read on a worker thread while the strip says "Reading <file
+     name>..." and Load and Generate are off.
   3. Opens every PDF it wrote with pypdf and checks each field value.
   4. Reads the app.log every pass wrote and fails if any invented name, ID or
      cell value is in it, or if the start-up line is missing.
   5. Checks the result showed inline (results_frame_tab3) and no message box
-     or Tk callback error happened.
+     or Tk callback error happened. The check before generating says
+     "4 rows ready.", the run summary workbook lists every row with its
+     status and real file name, and (the combined box is ticked in this pass)
+     one combined PDF holds a page per student while four PDFs are reported.
   6. During that batch presses Generate twice more and Select All, and checks
      one worker ran and exactly one file per student was written.
   7. Second pass, a fresh app: Load data -> Generate with NO Analyse step and
      no dialog. The form is read automatically, so the checkbox still ticks.
   8. Third pass, a fresh app: presses Cancel while the first PDF is written.
      Exactly one file, no .part file, and "Stopped. 1 of 4 PDFs created."
+     The run summary marks the three rows not reached as skipped, and no
+     combined PDF is made although the box is ticked.
   9. Fourth pass, a fresh app: loads a file that is not a workbook, a
      password-protected workbook and a CSV with headings only. Each must put
      one plain sentence in the status strip and load nothing. Then the good
@@ -29,6 +36,12 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
  10. Fifth pass: the app is started with a damaged settings.json. It must
      open, keep the original as settings.json.bad, say so in the status bar
      and still generate every PDF.
+
+
+ 11. Sixth pass: one student's code is too long for its six boxes. Generate
+     must ask in the strip ("1 row has a problem that will change what is
+     printed. Generate anyway?"). "Go back" writes nothing; "Generate anyway"
+     writes all four PDFs.
 
 Exit 0 = passed, 1 = a check failed. Prints one line per check.
 It cannot see how the window looks, the packaged .app/.exe, Windows, or radio
@@ -87,9 +100,18 @@ DAMAGED_SETTINGS = b'{\n  "templates_directory": "/nowhere",\n  "school_name": "
 SCHOOL_IN_DAMAGED_SETTINGS = 'Fixture Ridge'
 
 
+def students_for(mode):
+    """The invented students a pass loads."""
+    if mode != 'too-long':
+        return list(STUDENTS)
+    rows = [list(row) for row in STUDENTS]
+    rows[1][6] = TOO_LONG_CODE
+    return [tuple(row) for row in rows]
+
+
 def private_values():
     """Every invented name, ID and cell value that must never reach app.log."""
-    values = []
+    values = [TOO_LONG_CODE]
     for name, sid, dob, _day, _approved, _state, code, medication, assessed in STUDENTS:
         values += [name, name.split()[0], sid, code, excel_serial_to_ddmmyyyy(dob),
                    assessed.strftime('%d/%m/%Y'), str(assessed)]
@@ -133,21 +155,28 @@ def build_form(path):
     doc.close()
 
 
-def build_workbook(path):
+def build_workbook(path, students=STUDENTS):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = 'Data Entry'
     ws.append(HEADERS)
-    for row in STUDENTS:
+    for row in students:
         ws.append(list(row))
-    for r in range(2, len(STUDENTS) + 2):
+    for r in range(2, len(students) + 2):
         ws.cell(row=r, column=2).number_format = '@'   # keep leading zeros
     wb.save(path)
 
 
-PASSES = ('analyse', 'no-analyse', 'cancel', 'refused', 'damaged-settings')
+PASSES = ('analyse', 'no-analyse', 'cancel', 'refused', 'damaged-settings', 'too-long')
+# Passes that tick "Also make one combined PDF for printing".
+COMBINED_TICKED = ('analyse', 'cancel')
+COMBINED_NAME = 'Fixture Form - all for printing.pdf'
+PAGES_PER_FORM = 1
+# The 'too-long' pass: the second student's code has nine letters; the form
+# has six boxes, so the PDF holds the first six.
+TOO_LONG_CODE = 'ZX98YWQRS'
 # Passes that press Analyse on Tab 1 first (and answer its field-type dialog).
-ANALYSE_FIRST = ('analyse', 'refused', 'damaged-settings')
+ANALYSE_FIRST = ('analyse', 'refused', 'damaged-settings', 'too-long')
 
 
 def build_refused_files(folder):
@@ -184,6 +213,10 @@ class Run:
         self.completed = None      # args passed to generation_complete_tab3
         self.refusals = []         # 'refused' pass: what each bad file led to
         self.startup_status = ''   # the status bar's text as the window opened
+        self.students = students_for(mode)
+        self.count_line = None     # the check's count line once the data had loaded
+        self.loads = []            # each press of Load: what the window said while reading
+        self.confirm = {}          # 'too-long' pass: what the inline question did
 
     def check(self, ok, message):
         self.results.append((bool(ok), message))
@@ -194,7 +227,7 @@ class Run:
         self.data_dir.mkdir()
         self.out_dir.mkdir()
         build_form(str(self.pdf))
-        build_workbook(str(self.xlsx))
+        build_workbook(str(self.xlsx), self.students)
         if self.mode == 'damaged-settings':
             (self.data_dir / 'settings.json').write_bytes(DAMAGED_SETTINGS)
         refused_files = build_refused_files(self.scratch) if self.mode == 'refused' else []
@@ -277,31 +310,76 @@ class Run:
                     app.analyze_pdf_fields()
                 root.after(200, step_refused if refused_files else step_load)
 
-            def step_refused():
+            def press_load(path, then):
+                # The real Load button: the file is read on a worker thread,
+                # so note what the window says meanwhile and wait for it.
+                app.excel_file_path.set(str(path))
+                app.load_btn_tab3.invoke()
+                self.loads.append({
+                    'file': path.name, 'reading': app._loading,
+                    'strip': app._strip_state,
+                    'load': str(app.load_btn_tab3.cget('state')),
+                    'generate': str(app.generate_btn_tab3.cget('state'))})
+
+                def wait(n):
+                    if app._loading and n < 300:
+                        root.after(50, wait, n + 1)
+                        return
+                    self.loads[-1]['finished'] = not app._loading
+                    self.loads[-1]['load_after'] = str(app.load_btn_tab3.cget('state'))
+                    then()
+                root.after(50, wait, 0)
+
+            def step_refused(n=0):
                 # Three files the app cannot read, one after another, before
-                # the good workbook. Boxes asked for here are kept apart from
-                # self.dialogs so each refusal is judged on its own.
-                for label, path, wanted in refused_files:
-                    before = len(self.dialogs)
-                    app.excel_file_path.set(str(path))
-                    app.load_data_tab3()
-                    boxes = self.dialogs[before:]
-                    del self.dialogs[before:]
+                # the good workbook. No box may open for any of them; one that
+                # does is noted against its file and stays in self.dialogs, so
+                # the pass's own "no message boxes" check fails as well.
+                if n == len(refused_files):
+                    root.after(100, step_load)
+                    return
+                label, path, wanted = refused_files[n]
+                before = len(self.dialogs)
+
+                def refused():
                     kind, text = app._strip_state
                     self.refusals.append({
                         'label': label, 'file': path.name, 'wanted': wanted,
-                        'kind': kind, 'text': text, 'boxes': boxes,
+                        'kind': kind, 'text': text, 'boxes': self.dialogs[before:],
                         'nothing_loaded': app.df is None,
                         'generate': str(app.generate_btn_tab3.cget('state'))})
-                root.after(100, step_load)
+                    step_refused(n + 1)
+                press_load(path, refused)
 
             def step_load():
-                app.excel_file_path.set(str(self.xlsx))
                 app.output_dir_path.set(str(self.out_dir))
-                app.load_data_tab3()
-                root.after(500, step_generate)
+                press_load(self.xlsx, lambda: root.after(500, step_generate))
+
+            def strip_buttons():
+                return [str(b.cget('text')) for b in app.status_strip_tab3.buttons]
 
             def step_generate():
+                self.count_line = app.check_count_strip_tab3.text
+                if self.mode in COMBINED_TICKED:
+                    app.combine_check_tab3.invoke()      # tick the real box
+                self.combined_ticked = bool(app.combine_var_tab3.get())
+                if self.mode == 'too-long':
+                    # Generate must ask first. "Go back" writes nothing; the
+                    # second time, "Generate anyway" starts the batch.
+                    app.generate_btn_tab3.invoke()
+                    self.confirm['asked'] = app.status_strip_tab3.text
+                    self.confirm['buttons'] = strip_buttons()
+                    self.confirm['workers_after_asking'] = self.workers
+                    app.status_strip_tab3.buttons[1].invoke()          # Go back
+                    self.confirm['after_go_back'] = (
+                        app.status_strip_tab3.text, strip_buttons(), self.workers,
+                        len(list(self.out_dir.iterdir())))
+                    app.generate_btn_tab3.invoke()
+                    self.confirm['asked_again'] = strip_buttons()
+                    app.status_strip_tab3.buttons[0].invoke()          # Generate anyway
+                    self.confirm['workers_after_anyway'] = self.workers
+                    root.after(100, wait_for_finish, 0)
+                    return
                 app.start_generation_tab3()
                 if self.mode == 'analyse':
                     # An impatient teacher: Generate twice more, and Select
@@ -361,6 +439,8 @@ class Run:
         self.check(self.completed is not None, "generation finished")
         self.check(self.workers == 1, f"one generation worker ran (ran: {self.workers})")
         expected = 1 if self.mode == 'cancel' else len(STUDENTS)
+        self.check_loads()
+        self.check_preflight(app)
         if self.completed:
             args, kwargs = self.completed
             success, _folder = args[0], args[1]
@@ -369,7 +449,11 @@ class Run:
             self.check(success == expected,
                        f"{success} of {expected} PDFs reported created")
             self.check(not errors, f"no row errors ({len(errors)})")
-            self.check(not warnings, f"no value warnings ({len(warnings)})")
+            if self.mode == 'too-long':
+                self.check(len(warnings) == 1 and 'Code' in warnings[0],
+                           f"the shortened code is reported as a value to check ({len(warnings)})")
+            else:
+                self.check(not warnings, f"no value warnings ({len(warnings)})")
             if self.mode == 'cancel':
                 self.check(kwargs.get('stopped_of') == len(STUDENTS),
                            f"batch reported as stopped early ({kwargs})")
@@ -380,9 +464,13 @@ class Run:
             wanted = f"Stopped. 1 of {len(STUDENTS)} PDFs created."
             self.check(getattr(self, 'cancel_was_showing', False),
                        "the Cancel button was on screen while the batch ran")
+        elif self.mode == 'too-long':
+            wanted = f"{len(STUDENTS)} PDFs created. 1 to check."
         else:
             wanted = f"{len(STUDENTS)} PDFs created."
         self.check(summary == wanted, f"inline summary: {summary!r}")
+        self.detail_text = app.results_detail_tab3.get('1.0', 'end')
+        self.summary_button = app.results_summary_btn_tab3.winfo_manager() == 'pack'
         if self.mode == 'analyse':
             self.check(self.mid_run_button == 'disabled',
                        f"Generate stayed off during the batch (was {self.mid_run_button})")
@@ -390,6 +478,50 @@ class Run:
                    "Generate is back on after the batch")
         self.check(app.progress_frame_tab3.winfo_manager() == '',
                    "progress bar and Cancel are put away after the batch")
+
+    def check_loads(self):
+        """Each press of Load read the file off the main thread and said so."""
+        expected = 4 if self.mode == 'refused' else 1
+        self.check(len(self.loads) == expected,
+                   f"Load was pressed {len(self.loads)} time(s)")
+        for load in self.loads:
+            said = load['strip'] == ('info', f"Reading {load['file']}...")
+            self.check(load['reading'] and said,
+                       f"{load['file']}: the strip said it was being read ({load['strip'][1]!r})")
+            self.check(load['load'] == 'disabled' and load['generate'] == 'disabled',
+                       f"{load['file']}: Load and Generate were off while it was read")
+            self.check(load.get('finished') and load.get('load_after') == 'normal',
+                       f"{load['file']}: the read finished and Load came back on")
+
+    def check_preflight(self, app):
+        """The check before generating, as the teacher saw it."""
+        if self.mode == 'too-long':
+            line = (f"{len(STUDENTS) - 1} rows ready. 1 row has a problem that will "
+                    f"change what is printed.")
+        else:
+            line = f"{len(STUDENTS)} rows ready."
+        self.check(self.count_line == line,
+                   f"the check before generating said {self.count_line!r}")
+        if self.mode != 'too-long':
+            return
+        c = self.confirm
+        self.check(c.get('asked') == "1 row has a problem that will change what is "
+                                     "printed. Generate anyway?",
+                   f"Generate asked first, in the strip ({c.get('asked')!r})")
+        self.check(c.get('buttons') == ['Generate anyway', 'Go back'],
+                   f"with two worded buttons ({c.get('buttons')})")
+        self.check(c.get('workers_after_asking') == 0, "nothing was started while it asked")
+        text, buttons, workers, files = c.get('after_go_back', ('', ['?'], -1, -1))
+        self.check(text == self.count_line and buttons == [] and workers == 0 and files == 0,
+                   f"Go back wrote nothing and showed the check again "
+                   f"({text!r}, buttons {buttons}, workers {workers}, files {files})")
+        self.check(c.get('asked_again') == ['Generate anyway', 'Go back'],
+                   "pressing Generate again asks again")
+        self.check(c.get('workers_after_anyway') == 1, "Generate anyway started the batch")
+        shown = app.validation_text_tab3.get('1.0', 'end')
+        self.check(f"Row 3, column 'Code': '{TOO_LONG_CODE}' is 9 characters but the form "
+                   f"has room for 6" in shown,
+                   "the Validation list names the row, the column and the problem")
 
     def inspect_refusals(self):
         self.check(len(self.refusals) == 3, f"three unreadable files were tried ({len(self.refusals)})")
@@ -400,16 +532,9 @@ class Run:
                        f"{r['label']}: the strip names the file")
             self.check(r['nothing_loaded'] and r['generate'] == 'disabled',
                        f"{r['label']}: nothing loaded and Generate stays off")
-            # The plain "Failed to load data" box is still shown beside the
-            # strip, because tests/test_loading_spreadsheets.py asserts it.
-            # When that box goes, change this to "no box at all".
-            expected_box = "messagebox.showerror: ('Error', 'Failed to load data:"
-            only_that_box = (len(r['boxes']) <= 1
-                             and all(b.startswith(expected_box) and r['wanted'] in b
-                                     for b in r['boxes']))
-            self.check(only_that_box,
-                       f"{r['label']}: no dialog except the plain 'Failed to load data' "
-                       f"box ({len(r['boxes'])} shown: {r['boxes'] or 'none'})")
+            self.check(not r['boxes'],
+                       f"{r['label']}: no message box at all "
+                       f"({len(r['boxes'])} shown: {r['boxes'] or 'none'})")
             leaked = [v for v in private_values() if v in r['text']
                       or any(v in b for b in r['boxes'])]
             self.check(not leaked, f"{r['label']}: the message quotes nothing from the file "
@@ -442,12 +567,19 @@ class Run:
                 handler.close()
 
     def inspect_outputs(self):
-        pdfs = sorted(self.out_dir.glob('*.pdf'))
-        students = STUDENTS[:1] if self.mode == 'cancel' else STUDENTS
+        combined = [p for p in self.out_dir.glob('*.pdf') if p.name == COMBINED_NAME]
+        pdfs = sorted(p for p in self.out_dir.glob('*.pdf') if p.name != COMBINED_NAME)
+        students = self.students[:1] if self.mode == 'cancel' else self.students
         self.check(len(pdfs) == len(students),
-                   f"exactly {len(students)} PDF files in the output folder (found {len(pdfs)})")
-        leftovers = sorted(p.name for p in self.out_dir.iterdir() if p.suffix != '.pdf')
+                   f"exactly {len(students)} student PDF files in the output folder "
+                   f"(found {len(pdfs)})")
+        summaries = sorted(p for p in self.out_dir.iterdir()
+                           if p.name.startswith('Run summary ') and p.suffix == '.xlsx')
+        leftovers = sorted(p.name for p in self.out_dir.iterdir()
+                           if p.suffix != '.pdf' and p not in summaries)
         self.check(not leftovers, f"no part-written files left behind ({leftovers or 'none'})")
+        self.inspect_summary(summaries, pdfs)
+        self.inspect_combined(combined)
         for name, sid, dob, day, approved, state, code, medication, assessed in students:
             match = [p for p in pdfs if p.name.startswith(name.split('’')[0].split(' ')[0])]
             if len(match) != 1:
@@ -463,7 +595,7 @@ class Run:
                 'Date_of_Birth': excel_serial_to_ddmmyyyy(dob),
                 'DOB_Day': str(day),
                 'State': state,
-                'Code': code,
+                'Code': code[:6],
                 'Medication': medication,                       # "None" stays None
                 'Assessed_On': assessed.strftime('%d/%m/%Y'),   # a real date cell
             }
@@ -481,6 +613,67 @@ class Run:
             self.check(len(named_nan) == 1,
                        f"the student named Nan has a PDF named for them ({named_nan or 'none'})")
 
+    def inspect_summary(self, summaries, pdfs):
+        """The run summary lists every selected row with its status and file."""
+        self.check(len(summaries) == 1,
+                   f"one run summary workbook beside the PDFs ({[p.name for p in summaries]})")
+        if len(summaries) != 1:
+            return
+        name = summaries[0].name
+        self.check(f"A summary of this run was saved as {name}." in getattr(self, 'detail_text', ''),
+                   "the results panel names the summary file")
+        self.check(getattr(self, 'summary_button', False),
+                   'an "Open summary" button is offered beside "Open Output Folder"')
+        book = openpyxl.load_workbook(str(summaries[0]))
+        rows = list(book['Rows'].iter_rows(min_row=2, values_only=True))
+        book.close()
+        made = 1 if self.mode == 'cancel' else len(self.students)
+        expected = []
+        for n, student in enumerate(self.students):
+            if n >= made:
+                status = 'skipped'
+            elif self.mode == 'too-long' and student[6] == TOO_LONG_CODE:
+                status = 'check'
+            else:
+                status = 'created'
+            expected.append((n + 2, status))
+        self.check([(r[0], r[2]) for r in rows] == expected,
+                   f"the summary lists every row with the right status "
+                   f"({[(r[0], r[2]) for r in rows]})")
+        listed = sorted(r[3] for r in rows if r[3])
+        self.check(listed == sorted(p.name for p in pdfs),
+                   f"the summary's file names are the files on disk ({len(listed)} named)")
+        self.check(all(not r[3] for r in rows[made:]),
+                   "rows that were not reached have no file name")
+        self.check(COMBINED_NAME not in [r[3] for r in rows],
+                   "the combined PDF is not a row of the summary")
+
+    def inspect_combined(self, combined):
+        ticked = getattr(self, 'combined_ticked', False)
+        self.check(ticked == (self.mode in COMBINED_TICKED),
+                   f"the combined box is {'ticked' if ticked else 'not ticked'} in this pass")
+        if self.mode == 'analyse':
+            self.check(len(combined) == 1, f"one combined PDF was made ({len(combined)})")
+            if combined:
+                reader = PdfReader(str(combined[0]))
+                pages = len(reader.pages)
+                names = [str((reader.get_fields() or {}).get(f's{n}.Name', {}).get('/V'))
+                         for n in range(len(self.students))]
+                reader.close()
+                wanted = PAGES_PER_FORM * len(self.students)
+                self.check(pages == wanted,
+                           f"the combined PDF has {pages} pages ({PAGES_PER_FORM} per form x "
+                           f"{len(self.students)} rows)")
+                self.check(names == [s[0] for s in self.students],
+                           "the combined PDF keeps each student's own values, in order")
+            self.check(f"One combined PDF for printing was saved as {COMBINED_NAME}."
+                       in getattr(self, 'detail_text', ''),
+                       "the results panel names the combined PDF")
+        else:
+            self.check(not combined,
+                       "no combined PDF was made" + (" (the batch was cancelled)"
+                                                     if self.mode == 'cancel' else ''))
+
     def inspect_log(self):
         log = self.data_dir / 'app.log'
         if not log.exists():
@@ -490,7 +683,8 @@ class Run:
         self.check('BulkPDFGenerator started' in text, "app.log is this run's log")
         leaked = [v for v in private_values() if v in text]
         self.check(not leaked, f"no student data in app.log (found: {leaked or 'none'})")
-        self.check(str(self.scratch) not in text and self.xlsx.name not in text,
+        self.check(str(self.scratch) not in text and self.xlsx.name not in text
+                   and 'Run summary' not in text and COMBINED_NAME not in text,
                    "no folder or file name in app.log")
         if self.mode == 'refused':
             self.check(text.count('Spreadsheet not loaded: SpreadsheetError') == 3,
@@ -506,7 +700,8 @@ class Run:
               'no-analyse': 'Load, Generate (no Analyse step)',
               'cancel': 'Cancel during the batch',
               'refused': 'Unreadable spreadsheets, then Load, Generate',
-              'damaged-settings': 'Start with a damaged settings.json'}
+              'damaged-settings': 'Start with a damaged settings.json',
+              'too-long': 'A value too long for its boxes: Generate asks first'}
 
     def report(self):
         """Print this pass's checks. Returns the number that failed."""
