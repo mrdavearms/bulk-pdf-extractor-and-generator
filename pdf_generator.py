@@ -12,25 +12,22 @@ Features:
 - Batch PDF generation from Excel data
 """
 
-import logging
 import os
 import subprocess
 import sys
 import webbrowser
 import tkinter as tk
 import ttkbootstrap as ttk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog, messagebox
 from datetime import datetime
 import pandas as pd
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader
 import copy
 import threading
-import json
 import re
 from pathlib import Path
 from typing import List, Optional, Dict
-from io import BytesIO
-from PIL import Image, ImageTk, ImageDraw, ImageFont
+from PIL import Image, ImageTk
 
 # Moved to their own modules; imported here so every old name still works
 # (pdf_generator.check_for_update, pdf_generator._resolve_data_dir, ...).
@@ -46,8 +43,6 @@ from models import PDFField, TemplateConfig, AppSettings
 from pdf_analyzer import PDFAnalyzer, auto_name_template, PDFPasswordProtected
 from visual_preview import VisualPreviewGenerator
 from preview_renderer import PreviewRenderer
-from combed_filler import CombedFieldFiller
-from field_values import normalize_button_value, normalize_choice_value
 from theme import (
     COLORS, SPACING, font,
     apply_dark_theme, resolve_font_family, setup_treeview_tags,
@@ -232,13 +227,6 @@ class BulkPDFGenerator:
             os.makedirs(os.path.dirname(self.settings_file), exist_ok=True)
             settings.save_to_file(self.settings_file)
             return settings
-
-    def has_templates(self) -> bool:
-        """Check if any templates exist."""
-        if not os.path.exists(self.settings.templates_directory):
-            return False
-        templates = list(Path(self.settings.templates_directory).glob("*.json"))
-        return len(templates) > 0
 
     def prompt_school_setup(self):
         """Show school setup dialog (first launch only)."""

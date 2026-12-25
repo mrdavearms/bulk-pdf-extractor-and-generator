@@ -391,28 +391,6 @@ class PDFAnalyzer:
 
         return dict(stats)
 
-    def render_page_preview(self, page_num: int, dpi: int = 150) -> bytes:
-        """
-        Render a page as PNG image data.
-
-        Args:
-            page_num: 1-indexed page number
-            dpi: Resolution (150 for preview, 300 for export)
-
-        Returns:
-            PNG image data as bytes
-        """
-        if not self.doc:
-            raise ValueError("PDF not opened. Use context manager.")
-
-        page = self.doc.load_page(page_num - 1)  # 0-indexed
-        pix = page.get_pixmap(dpi=dpi)
-
-        # Convert to PNG bytes
-        png_data = pix.tobytes("png")
-        return png_data
-
-
 def auto_name_template(pdf_filename: str) -> str:
     """
     Generate a clean template name from PDF filename.
