@@ -87,14 +87,14 @@ class TestTextContrast(unittest.TestCase):
         self.assertReadable('info', 'accent_subtle')
 
     def test_selected_treeview_row_is_readable(self):
-        """litera's default selected row (white on #adb5bd) is 2.1:1 — theme must override it."""
+        """The selected row is pinned by the theme, not left to the base palette."""
         src = inspect.getsource(theme.apply_dark_theme)
         self.assertIn("style.map('Treeview'", src)
         self.assertIn("('selected', C['tree_selected'])", src)
         self.assertReadable('text_primary', 'tree_selected')
 
     def test_solid_buttons_readable_in_every_state(self):
-        """White button text must pass at rest, hover and press (litera fails all three)."""
+        """White button text must pass at rest, hover and press."""
         src = inspect.getsource(theme.apply_dark_theme)
         for style_name in ("'TButton'", "'primary.TButton'", "'success.TButton'"):
             self.assertIn(style_name, src)
@@ -105,21 +105,31 @@ class TestTextContrast(unittest.TestCase):
                 self.assertReadable('text_inverse', key)
 
     def test_outline_buttons_readable_in_every_state(self):
-        """Accent text at rest, white on a darkened fill when hovered/pressed."""
+        """Quiet secondary: ink text at rest, on the hover fill and on the pressed fill."""
         src = inspect.getsource(theme.apply_dark_theme)
         self.assertIn("name = 'primary.Outline.TButton'", src)
         self.assertIn("tbs.Bootstyle.update_ttk_widget_style(None, name)", src)
-        self.assertIn("('pressed !disabled', C['text_inverse'])", src)
-        self.assertIn("('hover !disabled', C['text_inverse'])", src)
-        self.assertIn("('pressed !disabled', C['accent_pressed'])", src)
-        self.assertIn("('hover !disabled', C['accent_hover'])", src)
-        self.assertReadable('accent', 'bg_surface')
-        for key in ('accent_hover', 'accent_pressed'):
+        self.assertIn("('pressed !disabled', C['text_primary'])", src)
+        self.assertIn("('hover !disabled', C['text_primary'])", src)
+        self.assertIn("('pressed !disabled', C['bg_pressed'])", src)
+        self.assertIn("('hover !disabled', C['bg_hover'])", src)
+        for key in ('bg_surface', 'bg_hover', 'bg_pressed'):
+            with self.subTest(key=key):
+                self.assertReadable('text_primary', key)
+
+    def test_danger_button_readable_in_every_state(self):
+        """Error text at rest, white on a darkened error fill when hovered/pressed."""
+        src = inspect.getsource(theme.apply_dark_theme)
+        self.assertIn("name = 'danger.Outline.TButton'", src)
+        self.assertIn("('pressed !disabled', C['error_pressed'])", src)
+        self.assertIn("('hover !disabled', C['error_hover'])", src)
+        self.assertReadable('error', 'bg_surface')
+        for key in ('error_hover', 'error_pressed'):
             with self.subTest(key=key):
                 self.assertReadable('text_inverse', key)
 
     def test_buttons_are_solid_primary_or_one_outline_style(self):
-        """Two button kinds only: solid primary/success, or outline-primary."""
+        """Solid primary/success, the quiet outline, or the danger outline. Nothing else."""
         tree = ast.parse((REPO / 'pdf_generator.py').read_text(encoding='utf-8'))
         styles = set()
         for node in ast.walk(tree):
@@ -128,15 +138,19 @@ class TestTextContrast(unittest.TestCase):
                     and isinstance(node.func.value, ast.Name) and node.func.value.id == 'ttk'):
                 kw = {k.arg: k.value for k in node.keywords}
                 styles.add(kw['bootstyle'].value if 'bootstyle' in kw else None)
-        self.assertLessEqual(styles, {'primary', 'success', 'outline-primary'},
+        self.assertLessEqual(styles, {'primary', 'success', 'outline-primary', 'outline-danger'},
                              'every ttk.Button needs an explicit, approved bootstyle')
 
     def test_disabled_notebook_tab_is_greyed(self):
         src = inspect.getsource(theme.apply_dark_theme)
         self.assertIn("foreground=[('disabled', C['text_disabled'])]", src)
+        self.assertIn("('disabled', C['bg_disabled'])", src)
+        # Greyed, but a teacher can still read which tab it is.
+        self.assertNotEqual(COLORS['text_disabled'], COLORS['tab_inactive_text'])
+        self.assertGreaterEqual(_contrast(COLORS['text_disabled'], COLORS['bg_disabled']), 3.0)
 
     def test_page_frames_use_page_colour(self):
-        """litera paints ttk.Frame white; the page must be bg_base so cards stand out."""
+        """The base theme paints ttk.Frame white; the page must be bg_base so cards stand out."""
         src = inspect.getsource(theme.apply_dark_theme)
         self.assertIn("style.configure('TFrame', background=C['bg_base'])", src)
 

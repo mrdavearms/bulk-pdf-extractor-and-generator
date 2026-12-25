@@ -44,7 +44,7 @@ class TestFont(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(theme, 'FONT_SCALE', 4 / 3):
             self.assertEqual(font(10), (self.family, 13))
-            self.assertEqual(font(9, 'bold'), (self.family, 12, 'bold'))
+            self.assertEqual(font(11, 'bold'), (self.family, 15, 'bold'))
             self.assertEqual(theme.mono_font(10), (SYSTEM_FONTS['mono'], 13))
 
     def test_no_font_sizes_bypass_font(self):
@@ -58,6 +58,39 @@ class TestFont(unittest.TestCase):
                         and isinstance(node.value, ast.Tuple)):
                     offenders.append(f'{name}:{node.value.lineno}')
         self.assertEqual(offenders, [], 'use theme.font() for font sizes')
+
+    def test_nothing_is_drawn_under_ten_points(self):
+        """Sizes below the type scale's floor are raised to it, then scaled."""
+        from unittest.mock import patch
+        with patch.object(theme, 'FONT_SCALE', 1.0):
+            self.assertEqual(font(9), (self.family, 10))
+            self.assertEqual(font(8, 'bold'), (self.family, 10, 'bold'))
+            self.assertEqual(theme.mono_font(9), (SYSTEM_FONTS['mono'], 10))
+        with patch.object(theme, 'FONT_SCALE', 4 / 3):
+            self.assertEqual(font(9, 'bold'), (self.family, 13, 'bold'))
+
+    def test_named_fonts_use_the_app_family_and_scale(self):
+        """Tk's named fonts get the one family and go through the macOS scale."""
+        import inspect
+        src = inspect.getsource(theme.apply_named_fonts)
+        self.assertIn("family=SYSTEM_FONTS[key]", src)
+        self.assertIn("size=_scaled(size)", src)
+        for name in ('TkDefaultFont', 'TkTextFont', 'TkHeadingFont', 'TkMenuFont', 'TkFixedFont'):
+            self.assertIn(name, theme._NAMED_FONTS)
+        self.assertEqual(theme._NAMED_FONTS['TkFixedFont'][0], 'mono')
+        for name, (key, size, _weight) in theme._NAMED_FONTS.items():
+            if name != 'TkFixedFont':
+                self.assertEqual(key, 'family', name)
+            self.assertGreaterEqual(size, theme.MIN_FONT_SIZE, name)
+        self.assertIn('apply_named_fonts(root)', inspect.getsource(theme.apply_dark_theme))
+        self.assertNotIn("'scaling'", inspect.getsource(theme))
+
+    def test_one_family_per_platform(self):
+        from unittest.mock import patch
+        for system, family, mono in (('Windows', 'Segoe UI', 'Consolas'),
+                                     ('Darwin', 'Helvetica Neue', 'Menlo')):
+            with patch.object(theme.platform, 'system', return_value=system):
+                self.assertEqual(theme.get_system_fonts(), {'family': family, 'mono': mono})
 
     def test_font_underline(self):
         self.assertEqual(font(10, 'underline'), (self.family, self.size10, 'underline'))
