@@ -89,15 +89,15 @@ class TestDefaultCacheDir(unittest.TestCase):
 
     def test_macos_uses_library_caches(self):
         got = default_cache_dir('Darwin', {}, home='/Users/t')
-        self.assertEqual(got, '/Users/t/Library/Caches/BulkPDFGenerator/preview_cache')
+        self.assertEqual(got.replace(os.sep, '/'), '/Users/t/Library/Caches/BulkPDFGenerator/preview_cache')
 
     def test_linux_uses_xdg_cache_home(self):
         got = default_cache_dir('Linux', {'XDG_CACHE_HOME': '/var/cache/t'}, home='/home/t')
-        self.assertEqual(got, '/var/cache/t/BulkPDFGenerator/preview_cache')
+        self.assertEqual(got.replace(os.sep, '/'), '/var/cache/t/BulkPDFGenerator/preview_cache')
 
     def test_linux_falls_back_to_dot_cache(self):
         got = default_cache_dir('Linux', {}, home='/home/t')
-        self.assertEqual(got, '/home/t/.cache/BulkPDFGenerator/preview_cache')
+        self.assertEqual(got.replace(os.sep, '/'), '/home/t/.cache/BulkPDFGenerator/preview_cache')
 
     def test_never_under_documents_or_a_synced_folder(self):
         for system in ('Windows', 'Darwin', 'Linux'):

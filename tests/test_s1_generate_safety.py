@@ -515,7 +515,8 @@ class TestGenerateWithoutPressingAnalyse:
             with mock.patch.object(pdf_generator, 'PDFAnalyzer',
                                    side_effect=AssertionError('analysed again')):
                 # same file, written the way a different Browse dialog might
-                app.pdf_template_path.set(os.path.relpath(str(pdf)))
+                # (not os.path.relpath: on Windows the temp folder can be on another drive)
+                app.pdf_template_path.set(os.path.join(str(pdf.parent), '.', pdf.name))
                 app.load_data_tab3()
                 with mock.patch.object(pdf_generator.threading, 'Thread', _InlineThread):
                     app.start_generation_tab3()
