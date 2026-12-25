@@ -15,6 +15,12 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
      cell value is in it.
   5. Checks the result showed inline (results_frame_tab3) and no message box
      or Tk callback error happened.
+  6. During that batch presses Generate twice more and Select All, and checks
+     one worker ran and exactly one file per student was written.
+  7. Second pass, a fresh app: Load data -> Generate with NO Analyse step and
+     no dialog. The form is read automatically, so the checkbox still ticks.
+  8. Third pass, a fresh app: presses Cancel while the first PDF is written.
+     Exactly one file, no .part file, and "Stopped. 1 of 3 PDFs created."
 
 Exit 0 = passed, 1 = a check failed. Prints one line per check.
 It cannot see how the window looks, the packaged .app/.exe, Windows, or radio
@@ -24,8 +30,10 @@ import argparse
 import datetime as dt
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import tkinter as tk
 import traceback
 from pathlib import Path
@@ -94,8 +102,14 @@ def build_workbook(path):
     wb.save(path)
 
 
+PASSES = ('analyse', 'no-analyse', 'cancel')
+
+
 class Run:
-    def __init__(self, scratch):
+    def __init__(self, scratch, mode='analyse'):
+        self.mode = mode
+        self.workers = 0           # times the generation worker was started
+        self.mid_run_button = None  # Generate button state while the batch ran
         self.scratch = Path(scratch)
         self.data_dir = self.scratch / 'appdata'
         self.out_dir = self.scratch / 'output'
@@ -125,7 +139,7 @@ class Run:
 
         def answer_dialogs(_self, window=None):
             target = window if window is not None else _self
-            if isinstance(target, pg.FieldTypeAuditDialog):
+            if isinstance(target, pg.FieldTypeAuditDialog) and self.mode == 'analyse':
                 target.on_apply()          # the dialog's own Apply button
             else:
                 self.dialogs.append(f"unexpected dialog: {type(target).__name__}")
@@ -160,9 +174,38 @@ class Run:
                 self.completed = (args, kwargs)
             app.generation_complete_tab3 = complete
 
+            original_worker = app.run_generation_tab3
+
+            def worker(ctx):
+                self.workers += 1
+                original_worker(ctx)
+            app.run_generation_tab3 = worker
+
+            if self.mode == 'cancel':
+                # Press the real Cancel button while the first PDF is being
+                # written: the worker waits here until the main thread has
+                # pressed it, so the timing is the same on every machine.
+                fill_one = app._generate_single_pdf
+                pressed = threading.Event()
+
+                def press_cancel():
+                    self.cancel_was_showing = (
+                        app.progress_frame_tab3.winfo_manager() == 'pack')
+                    app.cancel_btn_tab3.invoke()
+                    pressed.set()
+
+                def fill_then_wait(ctx, row, output_path):
+                    result = fill_one(ctx, row, output_path)
+                    if not pressed.is_set():
+                        root.after(0, press_cancel)
+                        pressed.wait(10)
+                    return result
+                app._generate_single_pdf = fill_then_wait
+
             def step_analyse():
                 app.pdf_template_path.set(str(self.pdf))
-                app.analyze_pdf_fields()
+                if self.mode == 'analyse':
+                    app.analyze_pdf_fields()
                 root.after(200, step_load)
 
             def step_load():
@@ -173,6 +216,13 @@ class Run:
 
             def step_generate():
                 app.start_generation_tab3()
+                if self.mode == 'analyse':
+                    # An impatient teacher: Generate twice more, and Select
+                    # All, while the batch runs.
+                    app.start_generation_tab3()
+                    app.select_all_tab3()
+                    self.mid_run_button = str(app.generate_btn_tab3.cget('state'))
+                    app.start_generation_tab3()
                 root.after(100, wait_for_finish, 0)
 
             def wait_for_finish(elapsed):
@@ -211,20 +261,41 @@ class Run:
                    "Date_of_Birth typed as a date")
         self.check(fields.get('DOB_Day') and fields['DOB_Day'].data_type != 'date',
                    "split DOB_Day box not typed as a date")
+        if self.mode == 'no-analyse':
+            self.check(app.review_types_row_tab3.winfo_manager() == 'pack',
+                       'the "Review field types" line is offered inline')
         self.check(self.completed is not None, "generation finished")
+        self.check(self.workers == 1, f"one generation worker ran (ran: {self.workers})")
+        expected = 1 if self.mode == 'cancel' else len(STUDENTS)
         if self.completed:
-            args, _ = self.completed
+            args, kwargs = self.completed
             success, _folder = args[0], args[1]
             errors = args[2] if len(args) > 2 else []
             warnings = args[3] if len(args) > 3 else []
-            self.check(success == len(STUDENTS),
-                       f"{success} of {len(STUDENTS)} PDFs reported created")
+            self.check(success == expected,
+                       f"{success} of {expected} PDFs reported created")
             self.check(not errors, f"no row errors ({len(errors)})")
             self.check(not warnings, f"no value warnings ({len(warnings)})")
+            if self.mode == 'cancel':
+                self.check(kwargs.get('stopped_of') == len(STUDENTS),
+                           f"batch reported as stopped early ({kwargs})")
         self.check(app.results_frame_tab3.winfo_manager() == 'pack',
                    "result shown inline in results_frame_tab3")
         summary = app.results_summary_tab3.cget('text')
-        self.check(f"{len(STUDENTS)} PDF(s) created" in summary, f"inline summary: {summary!r}")
+        if self.mode == 'cancel':
+            wanted = f"Stopped. 1 of {len(STUDENTS)} PDFs created."
+            self.check(getattr(self, 'cancel_was_showing', False),
+                       "the Cancel button was on screen while the batch ran")
+        else:
+            wanted = f"{len(STUDENTS)} PDFs created."
+        self.check(summary == wanted, f"inline summary: {summary!r}")
+        if self.mode == 'analyse':
+            self.check(self.mid_run_button == 'disabled',
+                       f"Generate stayed off during the batch (was {self.mid_run_button})")
+        self.check(str(app.generate_btn_tab3.cget('state')) == 'normal',
+                   "Generate is back on after the batch")
+        self.check(app.progress_frame_tab3.winfo_manager() == '',
+                   "progress bar and Cancel are put away after the batch")
 
     def close_log(self):
         import logging
@@ -236,14 +307,19 @@ class Run:
 
     def inspect_outputs(self):
         pdfs = sorted(self.out_dir.glob('*.pdf'))
-        self.check(len(pdfs) == len(STUDENTS), f"{len(pdfs)} PDF files in the output folder")
-        for name, sid, dob, day, approved, state, code in STUDENTS:
+        students = STUDENTS[:1] if self.mode == 'cancel' else STUDENTS
+        self.check(len(pdfs) == len(students),
+                   f"exactly {len(students)} PDF files in the output folder (found {len(pdfs)})")
+        leftovers = sorted(p.name for p in self.out_dir.iterdir() if p.suffix != '.pdf')
+        self.check(not leftovers, f"no part-written files left behind ({leftovers or 'none'})")
+        for name, sid, dob, day, approved, state, code in students:
             match = [p for p in pdfs if p.name.startswith(name.split('’')[0].split(' ')[0])]
             if len(match) != 1:
                 self.check(False, f"one output file for {name} (found {len(match)})")
                 continue
             reader = PdfReader(str(match[0]))
             values = {k: v.get('/V') for k, v in (reader.get_fields() or {}).items()}
+            reader.close()
             ticked = approved.lower() == 'yes'
             expect = {
                 'Name': name,
@@ -273,36 +349,66 @@ class Run:
                   if v in text]
         self.check(not leaked, f"no student data in app.log (found: {leaked or 'none'})")
 
+    TITLES = {'analyse': 'Analyse, Load, Generate',
+              'no-analyse': 'Load, Generate (no Analyse step)',
+              'cancel': 'Cancel during the batch'}
+
     def report(self):
+        """Print this pass's checks. Returns the number that failed."""
         self.check(not self.dialogs, f"no message boxes or stray dialogs ({self.dialogs or 'none'})")
         self.check(not self.tk_errors, "no Tk callback errors"
                    + (f":\n{chr(10).join(self.tk_errors)}" if self.tk_errors else ''))
-        print(f"verify_e2e: {len(STUDENTS)} invented students, scratch folder {self.scratch}")
+        print(f"verify_e2e [{self.TITLES[self.mode]}]: {len(STUDENTS)} invented students, "
+              f"scratch folder {self.scratch}")
         for ok, message in self.results:
             print(f"  {'PASS' if ok else 'FAIL'}  {message}")
-        failed = sum(1 for ok, _ in self.results if not ok)
-        print(f"verify_e2e: {'PASSED' if not failed else f'FAILED ({failed} checks)'}")
-        return 0 if not failed else 1
+        return sum(1 for ok, _ in self.results if not ok)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--keep', action='store_true',
-                        help='keep the scratch folder (form, workbook, outputs, app.log)')
-    args = parser.parse_args()
-
-    scratch = tempfile.mkdtemp(prefix='bulkpdf-verify-')
-    run = Run(scratch)
+def run_pass(mode, folder):
+    """One pass in this process. Returns the number of failed checks."""
+    run = Run(folder, mode)
     try:
         run.drive()
         run.inspect_outputs()
         run.inspect_log()
     except Exception:
         run.check(False, "script crashed:\n" + traceback.format_exc())
-    code = run.report()
+    return run.report()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--keep', action='store_true',
+                        help='keep the scratch folder (form, workbook, outputs, app.log)')
+    parser.add_argument('--one-pass', choices=PASSES, help=argparse.SUPPRESS)
+    parser.add_argument('--folder', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    if args.one_pass:
+        return 1 if run_pass(args.one_pass, args.folder) else 0
+
+    # Each pass needs a fresh app, and ttkbootstrap keeps one theme object
+    # per process tied to the first window, so each pass is its own process.
+    scratch = tempfile.mkdtemp(prefix='bulkpdf-verify-')
+    failed = 0
+    for mode in PASSES:
+        folder = os.path.join(scratch, mode)
+        os.mkdir(folder)
+        done = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), '--one-pass', mode, '--folder', folder],
+            capture_output=True, text=True, encoding='utf-8', timeout=150,
+            env=dict(os.environ, PYTHONIOENCODING='utf-8'))
+        sys.stdout.write(done.stdout)
+        if done.returncode != 0:
+            failed += 1
+            if '  FAIL  ' not in done.stdout:
+                print(f"  FAIL  the {mode} pass ended with exit code {done.returncode}")
+                sys.stdout.write(done.stderr[-2000:])
+    print(f"verify_e2e: {'PASSED' if not failed else f'FAILED ({failed} of {len(PASSES)} passes)'}")
     if not args.keep:
         shutil.rmtree(scratch, ignore_errors=True)
-    return code
+    return 0 if not failed else 1
 
 
 if __name__ == '__main__':
