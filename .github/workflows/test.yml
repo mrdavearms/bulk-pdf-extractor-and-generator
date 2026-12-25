@@ -54,14 +54,14 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pyyaml==6.0.3
 
-      - name: Window start-up test on its own (diagnosis)
-        # Temporary: tells apart "the window test hangs by itself" from "it
-        # hangs only after another test has opened a window in this process".
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        timeout-minutes: 4
-        run: python -m pytest tests/test_startup_smoke.py -v -o faulthandler_timeout=60
+      - name: Window start-up test, in a process of its own
+        # On the macOS runner (Tk 8.6) this test hangs in root.update() when
+        # another test has already opened and closed a Tk window in the same
+        # process; alone it passes (run 51777142144). The packaged app is
+        # checked separately by build-check.yml.
+        timeout-minutes: 5
+        run: python -m pytest tests/test_startup_smoke.py -v -o faulthandler_timeout=120
 
       - name: Run tests
         # faulthandler_timeout prints where a test is stuck after three minutes.
-        run: python -m pytest tests/ -v -o faulthandler_timeout=180
+        run: python -m pytest tests/ -v -o faulthandler_timeout=180 --deselect tests/test_startup_smoke.py::TestAppStarts::test_main_window_builds_and_every_tab_opens

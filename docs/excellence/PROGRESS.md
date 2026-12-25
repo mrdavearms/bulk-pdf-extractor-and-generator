@@ -196,3 +196,14 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   minutes at `tests/test_startup_smoke.py` and was cancelled by the coordinator.
 - Fix pushed in d41f8ac: the four tests made portable; the cross-platform job gets a 20 minute limit
   and prints where a test is stuck after three minutes. Result of that run: see next entry.
+
+## macOS test hang diagnosed, 25 December 2026
+
+- Run 51774486272: Linux and Windows green; macOS cancelled by the 20 minute limit. The stuck-test
+  report showed `root.update()` in `tests/test_startup_smoke.py` line 55.
+- Run 51777142144 (diagnosis): the same test run alone on macOS PASSED. So the app does not hang by
+  itself under Tk 8.6. The hang needs an earlier test to have opened and closed a Tk window in the
+  same process (the in-process window tests in `tests/test_smoke_mode.py`, new in this branch).
+- Fix: on the Windows and macOS jobs the window start-up test now runs in a process of its own, and is
+  deselected from the main run. The root cause inside Tk 8.6 or ttkbootstrap is NOT found. It does
+  not reproduce on this Mac (Tk 9). Any new test that opens a real window needs the same treatment.
