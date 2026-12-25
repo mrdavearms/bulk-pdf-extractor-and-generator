@@ -8,7 +8,7 @@ A Python desktop app (tkinter + ttkbootstrap) that batch-fills PDF forms from sp
 
 ## Repository, branches and releases
 
-- The real remote is `origin` on GitHub (`mrdavearms/bulk-pdf-extractor-and-generator`). The `gitlab` remote is legacy and no longer maintained: do not push to or sync with it.
+- The real remote is `origin` on GitHub (`mrdavearms/bulk-pdf-extractor-and-generator`). The old GitLab copy is retired and its `gitlab` remote was removed on 25 December 2026: do not add it back, push to it or sync with it.
 - Work is committed and pushed to `test` continuously. A push to `main` or `test` runs only the Tests workflow (Linux, Windows and macOS); branch pushes never build binaries.
 - `main` is protected by the `test` check. Authorised direct pushes print `remote: Bypassed rule violations…`, which is expected.
 - Pushing a `v*` tag builds and publishes a release to teachers straight away, with no manual step.
@@ -22,6 +22,10 @@ A Python desktop app (tkinter + ttkbootstrap) that batch-fills PDF forms from sp
 - Releases: tagging, `release.yml`, the `.spec` files, `latest.json` or the update check. `scripts/hooks/block-release.sh` (wired up in `.claude/settings.json`) stops Claude creating or pushing `v*` tags, pushing to `gitlab` or changing a GitHub release; Dave runs those himself.
 - What `settings.json` and the saved template `.json` files hold (`models.py` `to_dict`/`from_file`). Teachers' saved files must still load after an update.
 - Any new network call. Student data never leaves the teacher's computer; the update check is the only call and sends nothing about them.
+
+## High-risk files
+
+A mistake in these is a security, privacy or data-loss problem, so they are never built by a Sonnet helper (Dave, 25 December 2026): `models.py`, the update-check code, `.github/workflows/`, both `.spec` files, `scripts/hooks/`, `requirements.txt`, and any code that writes to `app.log`.
 
 ## Silent traps (each fails with no error)
 
