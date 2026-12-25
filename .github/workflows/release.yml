@@ -17,20 +17,23 @@ on:
     tags:
       - 'v*'
 
+# Read-only by default. Only the `release` job below, which publishes the
+# release and opens the notes PR, is given write access.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   # ── Windows .exe build ──────────────────────────────────────
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # Full history for _generate_version.py
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
 
@@ -58,7 +61,7 @@ jobs:
           Write-Host "Built: Bulk.PDF.Generator.exe ($([math]::Round($size, 1)) MB)"
         shell: pwsh
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-exe
           path: dist/Bulk.PDF.Generator.exe
@@ -67,12 +70,14 @@ jobs:
   # ── macOS .app build ────────────────────────────────────────
   build-macos:
     runs-on: macos-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
 
@@ -133,7 +138,7 @@ jobs:
           SIZE=$(du -h "dist/Bulk.PDF.Generator.macOS.dmg" | cut -f1)
           echo "Built: Bulk.PDF.Generator.macOS.dmg ($SIZE)"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-app
           path: dist/Bulk.PDF.Generator.macOS.dmg
@@ -143,17 +148,20 @@ jobs:
   release:
     needs: [build-windows, build-macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-exe
           path: artifacts/
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-app
           path: artifacts/
@@ -163,6 +171,8 @@ jobs:
       # is an optional override for when you want custom wording.
       - name: Build release notes
         id: notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           NOTES=""
 
@@ -173,9 +183,9 @@ jobs:
 
           # Primary path: auto-generate from conventional commits
           if [ -z "$NOTES" ]; then
-            PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${{ github.ref_name }}$" | head -1)
+            PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${TAG_NAME}$" | head -1)
             if [ -n "$PREV_TAG" ]; then
-              NOTES=$(git log "$PREV_TAG".."${{ github.ref_name }}" --pretty=format:"- %s" \
+              NOTES=$(git log "$PREV_TAG".."$TAG_NAME" --pretty=format:"- %s" \
                 | grep -v "^- docs:" \
                 | grep -v "^- chore:" \
                 | grep -v "^- ci:" \
@@ -203,8 +213,10 @@ jobs:
       # ── Detect pre-release from tag ──────────────────────────
       - name: Detect pre-release
         id: prerelease
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="$TAG_NAME"
           if [[ "$TAG" == *"-beta"* ]] || [[ "$TAG" == *"-rc"* ]] || [[ "$TAG" == *"-alpha"* ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
             echo "Detected pre-release tag: $TAG"
@@ -219,14 +231,17 @@ jobs:
       # installed copies are checking for updates. Keep the file name and the
       # "version" key in step with check_for_update() in pdf_generator.py.
       - name: Write update-check manifest
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           printf '{"version": "%s", "html_url": "https://github.com/%s/releases/tag/%s"}\n' \
-            "${{ github.ref_name }}" "${{ github.repository }}" "${{ github.ref_name }}" > artifacts/latest.json
+            "$TAG_NAME" "$REPO" "$TAG_NAME" > artifacts/latest.json
           cat artifacts/latest.json
 
       # ── Assemble and create release ──────────────────────────
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           draft: false
           prerelease: ${{ steps.prerelease.outputs.is_prerelease }}
@@ -268,8 +283,9 @@ jobs:
       - name: Clear release notes via PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          BRANCH="ci/clear-notes-${{ github.ref_name }}"
+          BRANCH="ci/clear-notes-${TAG_NAME}"
           git checkout -b "$BRANCH"
 
           cat > RELEASE_NOTES.md << 'TEMPLATE'
@@ -293,11 +309,11 @@ jobs:
           git add RELEASE_NOTES.md
           git diff --cached --quiet && echo "Nothing to clear, skipping PR." && exit 0
 
-          git commit -m "ci: clear release notes after ${{ github.ref_name }} publish"
+          git commit -m "ci: clear release notes after ${TAG_NAME} publish"
           git push origin "$BRANCH"
 
           gh pr create \
-            --title "ci: clear release notes after ${{ github.ref_name }}" \
+            --title "ci: clear release notes after ${TAG_NAME}" \
             --body "Automated post-release cleanup. Auto-merges once the test check passes." \
             --base main \
             --head "$BRANCH"
