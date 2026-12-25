@@ -18,12 +18,15 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import theme
 from theme import COLORS
+from tests._shipped import shipped_modules
 
 REPO = Path(__file__).parent.parent
 # ttkbootstrap 2's themed versions of the tk widgets. Each repaints itself
 # with the theme, discarding the colours the code passes.
 THEMED_TK_CLASSES = {'Tk', 'Toplevel', 'Menu', 'Text', 'Canvas', 'Listbox', 'TkFrame', 'TkLabel'}
-GUI_FILES = ('pdf_generator.py', 'markdown_renderer.py', 'theme.py')
+# Every shipped module, not a fixed list: a widget that moves to a new file
+# stays covered.
+GUI_FILES = tuple(p.name for p in shipped_modules())
 
 
 def _contrast(a: str, b: str) -> float:
@@ -120,14 +123,18 @@ class TestTextContrast(unittest.TestCase):
 
     def test_buttons_are_solid_primary_or_one_outline_style(self):
         """Two button kinds only: solid primary/success, or outline-primary."""
-        tree = ast.parse((REPO / 'pdf_generator.py').read_text(encoding='utf-8'))
         styles = set()
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == 'Button'
-                    and isinstance(node.func.value, ast.Name) and node.func.value.id == 'ttk'):
-                kw = {k.arg: k.value for k in node.keywords}
-                styles.add(kw['bootstyle'].value if 'bootstyle' in kw else None)
+        buttons = 0
+        for filename in GUI_FILES:
+            tree = ast.parse((REPO / filename).read_text(encoding='utf-8'))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == 'Button'
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == 'ttk'):
+                    kw = {k.arg: k.value for k in node.keywords}
+                    styles.add(kw['bootstyle'].value if 'bootstyle' in kw else None)
+                    buttons += 1
+        self.assertGreater(buttons, 20, 'the scan must be finding the app\'s buttons')
         self.assertLessEqual(styles, {'primary', 'success', 'outline-primary'},
                              'every ttk.Button needs an explicit, approved bootstyle')
 

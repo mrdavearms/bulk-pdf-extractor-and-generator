@@ -1,4 +1,5 @@
 """Regression tests for the November 2026 dependency and safety audit."""
+import ast
 import inspect
 import os
 import re
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from tests._shipped import shipped_sources
 from tests.test_gui_audit_fixes import _generate_headless
 from tests.test_update_check import REPO, _mock_response, _http_404, _mock_redirect
 
@@ -36,6 +38,59 @@ class TestNoStudentDataInAppLog(unittest.TestCase):
         for call in re.findall(r"self\.logger\.\w+\((.*?)\)\n", src, re.S):
             for leak in ("detail", "row_label", "name_parts", "err_str", "str(e)"):
                 self.assertNotIn(leak, call, f"logger call passes {leak}: {call}")
+
+    # Names that hold a student's name, a cell value, a file name built from
+    # them, or exception text (which can quote any of those).
+    LEAKY_NAMES = ("detail", "row_label", "name_parts", "err_str", "raw_val",
+                   "row_data", "row_dict", "row", "val", "value", "filename",
+                   "output_path", "status_text", "e", "exc", "err_msg")
+    LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception",
+                   "critical", "log"}
+
+    def _logger_calls(self):
+        """(file, line, source text, argument nodes) of every log call that ships."""
+        for filename, source in shipped_sources():
+            for node in ast.walk(ast.parse(source)):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr in self.LOG_METHODS):
+                    continue
+                receiver = ast.unparse(node.func.value).split(".")[-1].lower()
+                if "log" not in receiver:
+                    continue
+                yield (filename, node.lineno, ast.get_source_segment(source, node),
+                       list(node.args) + [k.value for k in node.keywords])
+
+    def test_no_log_call_in_any_module_passes_names_or_values(self):
+        """The same rule for every shipped module, so it follows code that moves."""
+        calls = list(self._logger_calls())
+        texts = [text for _f, _l, text, _a in calls]
+        # The scan must be seeing the generation messages, not passing on nothing.
+        for expected in ("Generation warnings for spreadsheet row %s: %d",
+                         "Generation failed for spreadsheet row %s: %s",
+                         "Generation batch failed"):
+            self.assertTrue(any(expected in t for t in texts), f"scan missed: {expected}")
+
+        for filename, lineno, text, args in calls:
+            names = set()
+            for arg in args:
+                names |= self._names_passed(arg)
+            for leak in self.LEAKY_NAMES:
+                self.assertNotIn(leak, names,
+                                 f"{filename}:{lineno} logger call passes {leak}: {text}")
+            self.assertNotIn("str(e)", text, f"{filename}:{lineno}: {text}")
+
+    @staticmethod
+    def _names_passed(node):
+        """Variable names an argument reads. type(x).__name__ does not count:
+        an exception's class name holds no data, unlike its text."""
+        if (isinstance(node, ast.Attribute) and node.attr == "__name__"
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name) and node.value.func.id == "type"):
+            return set()
+        names = {node.id} if isinstance(node, ast.Name) else set()
+        for child in ast.iter_child_nodes(node):
+            names |= TestNoStudentDataInAppLog._names_passed(child)
+        return names
 
 
 class TestOutputPdfWrittenAtomically(unittest.TestCase):

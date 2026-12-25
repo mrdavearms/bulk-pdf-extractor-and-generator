@@ -359,14 +359,19 @@ def test_window_is_clamped_to_the_screen():
 
 
 def test_no_misleading_button_labels():
-    import inspect
-    import pdf_generator
+    from tests._shipped import shipped_sources
 
-    src = inspect.getsource(pdf_generator)
-    assert "Analyze & Save" not in src, \
-        "that button analyses but does not save the template config"
-    assert "Skip (all Text)" not in src, \
-        "Skip leaves types untouched — it does not set them all to Text"
+    # Every shipped module: the buttons live wherever their screen or dialog does.
+    sources = shipped_sources()
+    for anchor in ("class BulkPDFGenerator", "class FieldTypeAuditDialog(",
+                   "class TemplateNameDialog("):
+        assert any(anchor in src for _name, src in sources), \
+            f"the scan must reach the module that holds {anchor!r}"
+    for name, src in sources:
+        assert "Analyze & Save" not in src, \
+            f"{name}: that button analyses but does not save the template config"
+        assert "Skip (all Text)" not in src, \
+            f"{name}: Skip leaves types untouched — it does not set them all to Text"
 
 
 class TestSizesFollowTheFont(unittest.TestCase):
