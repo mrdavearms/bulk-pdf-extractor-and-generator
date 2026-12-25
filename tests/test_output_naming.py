@@ -369,7 +369,9 @@ class TestRowFailuresAndTheLog:
         with patched_messagebox() as boxes, \
                 mock.patch.object(pdf_generator.threading, 'Thread', _InlineThread):
             app.start_generation_tab3()
-        boxes.showwarning.assert_called_once_with(
-            'No Selection', 'Please select at least one record to generate.')
+        assert not boxes.mock_calls
+        assert app._strip_state == (
+            'warning', 'No rows are selected. Click a row to select it, or press '
+                       'Select All, then press Generate.')
         app.generation_complete_tab3.assert_not_called()
         assert not (tmp_path / 'data' / 'Completed Applications').exists()

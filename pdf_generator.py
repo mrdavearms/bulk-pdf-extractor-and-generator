@@ -124,6 +124,9 @@ class BulkPDFGenerator:
     _all_row_marks = None        # the same, from the last check of every row
     _recheck_after = None        # id of the pending re-check, while rows are being clicked
     _results_showing = False     # the last batch's result is still on screen
+    # What the Analyse and Map tabs' strips last said, by tab: (kind, text).
+    # Replaced, never changed in place, so apps do not share it.
+    _notices = {}
     # What the last batch left beside its PDFs: the summary workbook's path,
     # the combined PDF's path, and whether a combined PDF was asked for but
     # could not be made. None until a batch has run.
@@ -542,15 +545,15 @@ class BulkPDFGenerator:
         self.tab0_frame = ttk.Frame(self.notebook)
         self.notebook.add(self.tab0_frame, text="  Getting Started  ")
 
-        # Tabs 1-3 use ScrollableFrame. Tabs 1 and 3 sit in a page with an
-        # action bar pinned to the bottom, so Save Template / Generate are
-        # always on screen instead of 400px+ down a scrolling page.
+        # Tabs 1-3 use ScrollableFrame, each in a page with an action bar
+        # pinned to the bottom, so the status strip and Save Template /
+        # Generate are always on screen instead of 400px+ down a scrolling page.
         self.tab1_page, self.tab1_container, self.tab1_actions = self._make_page_with_action_bar()
-        self.tab2_container = ScrollableFrame(self.notebook)
+        self.tab2_page, self.tab2_container, self.tab2_actions = self._make_page_with_action_bar()
         self.tab3_page, self.tab3_container, self.tab3_actions = self._make_page_with_action_bar()
 
         self.notebook.add(self.tab1_page, text="  1  Analyze Template  ")
-        self.notebook.add(self.tab2_container, text="  2  Map Fields  ")
+        self.notebook.add(self.tab2_page, text="  2  Map Fields  ")
         self.notebook.add(self.tab3_page, text="  3  Generate PDFs  ")
 
         # About tab scrolls too: on a 1366x768 laptop its card is taller
@@ -917,6 +920,26 @@ class BulkPDFGenerator:
             text=f"A new version ({latest}) is available.")
         self._update_banner.pack(fill=tk.X, before=self._content_frame)
 
+    def _notify(self, where, kind, text, buttons=(), focus=None):
+        """Say something inline on a tab, in place of a message box.
+
+        where is 'analyse' or 'map' (the Generate tab has _set_strip_tab3).
+        kind is 'success', 'warning', 'error' or 'info' and must match what
+        the words say. The state is kept on the app as well, so it can be
+        read without a window.
+        """
+        self._notices = dict(self._notices, **{where: (kind, text)})
+        strip = getattr(self, f'status_strip_{where}', None)
+        if strip is not None:
+            strip.show(kind, text, tuple(buttons), focus)
+
+    def _notify_template(self, kind, text):
+        """About a saved template: it is loaded from the Analyse tab and from
+        the Generate tab, so say it on both."""
+        self._notify('analyse', kind, text)
+        if not self._generating:
+            self._set_strip_tab3(kind, text)
+
     def update_status(self, message, level='info'):
         """Update the status bar message."""
         color_map = {
@@ -1097,6 +1120,12 @@ class BulkPDFGenerator:
         self.preview_generator = None
         self._preview_renderer: Optional[PreviewRenderer] = None
 
+        # What just happened on this tab, where a message box used to open.
+        self.status_strip_analyse = StatusStrip(self.tab1_actions)
+        self.status_strip_analyse.pack(fill=tk.X, pady=(0, 6))
+        self._notify('analyse', 'info',
+                     "Choose a PDF form, then press Analyze Fields.")
+
         # Action buttons row — pinned below the scrolling body
         action_frame = tk.Frame(self.tab1_actions, bg=COLORS['bg_base'])
         action_frame.pack(fill=tk.X)
@@ -1159,13 +1188,14 @@ class BulkPDFGenerator:
                 # Generate tab with nothing analysed.
                 self.update_status(
                     f"Template '{template.template_name}': its PDF was not found", 'error')
-                messagebox.showerror(
-                    "PDF Not Found",
-                    f"The template '{template.template_name}' points to a PDF that "
-                    f"no longer exists:\n\n{pdf_path}\n\n"
-                    "It may have been moved or renamed. Browse to the PDF on Tab 1 "
-                    "and click Analyze Fields to re-create the template.",
-                )
+                # The file name only: the folder can name a person.
+                pdf_name = os.path.basename(str(pdf_path or '').replace('\\', '/'))
+                self._notify_template(
+                    'error',
+                    f"The template {template.template_name} was not loaded: its PDF"
+                    + (f", {pdf_name}," if pdf_name else "")
+                    + " is no longer where it was. Choose the PDF with Browse on the "
+                      "Analyze Template tab and press Analyze Fields.")
                 return
             self.current_template = template
             self.pdf_template_path.set(self.current_template.pdf_path)
@@ -1249,7 +1279,10 @@ class BulkPDFGenerator:
             self.update_status(f"Template loaded: {self.current_template.template_name}", 'success')
             self.header_status.config(text=f"Template: {self.current_template.template_name}")
             self.status_template.config(text=self.current_template.template_name)
-            messagebox.showinfo("Template Loaded", f"Loaded template: {self.current_template.template_name}")
+            self._notify_template(
+                'success',
+                f"Loaded the template {self.current_template.template_name}. "
+                "Choose your spreadsheet, then press Load & Preview Data.")
 
             # Switch to Tab 2 or 3
             self.notebook.select(3)  # Go to Generate tab
@@ -1258,19 +1291,24 @@ class BulkPDFGenerator:
             # error.detail holds key names only; str(error) holds the file's path.
             self.logger.warning("Template not loaded (%s): %s", error.kind, error.detail)
             self.update_status(f"Failed to load template", 'error')
-            messagebox.showerror("Error", f"Failed to load template:\n{error.user_message}")
+            self._notify_template(
+                'error', f"The template was not loaded. {error.user_message}".rstrip())
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Load template failed: %s", crash_summary)
             self.update_status(f"Failed to load template", 'error')
-            messagebox.showerror("Error", f"Failed to load template:\n{str(e)}")
+            self._notify_template(
+                'error', "The template was not loaded. Something went wrong while "
+                         "reading it. The details are in app.log.")
 
     def analyze_pdf_fields(self):
         """Analyze PDF fields and detect combed fields."""
         pdf_path = self.pdf_template_path.get()
 
         if not pdf_path or not os.path.exists(pdf_path):
-            messagebox.showerror("Error", "Please select a valid PDF template file.")
+            self._notify('analyse', 'error',
+                         "The PDF form could not be found. Choose it with Browse, "
+                         "then press Analyze Fields.")
             return
 
         # A template only ever describes the PDF it was saved from. Drop it
@@ -1307,13 +1345,10 @@ class BulkPDFGenerator:
                 self.update_status(
                     "This PDF has no fillable form fields — it may be a scanned "
                     "or flattened form", 'warning')
-                messagebox.showwarning(
-                    "No Fillable Fields",
-                    "This PDF has no fillable form fields.\n\n"
-                    "It may be a scanned or 'flattened' form. You'll need a "
-                    "version with real form fields — try asking whoever issued "
-                    "it for a fillable copy.",
-                )
+                self._notify(
+                    'analyse', 'warning',
+                    "This PDF has no fillable form fields. It may be a scanned or "
+                    "'flattened' form. Ask whoever issued it for a fillable copy.")
                 return
 
             # Show field type audit dialog
@@ -1324,22 +1359,30 @@ class BulkPDFGenerator:
             self.notebook.tab(2, state='normal')
             self._auto_map_fields()
             self._refresh_tab2_mappings()
+            self._notify(
+                'analyse', 'success',
+                f"Found {total} {'field' if total == 1 else 'fields'} in "
+                f"{os.path.basename(pdf_path)}. Check them below, then go to "
+                "Map Fields or Generate PDFs.")
 
         except PDFPasswordProtected:
             self._close_preview_generator()
             self.update_status("PDF is password-protected", 'error')
-            messagebox.showerror(
-                "Password-Protected PDF",
-                "This PDF is protected with a password and can't be opened.\n\n"
-                "Open it in Acrobat, save an unprotected copy, and try again.",
-            )
+            self._notify(
+                'analyse', 'error',
+                "This PDF is protected with a password and can't be opened. "
+                "Open it in Acrobat, save an unprotected copy, and try again.")
             return
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Analyse PDF failed: %s", crash_summary)
             self._close_preview_generator()  # Guarantee cleanup on error
-            self.update_status(f"Analysis failed: {str(e)}", 'error')
-            messagebox.showerror("Error", f"Failed to analyze PDF:\n{str(e)}")
+            # The error's own words can quote the file's path: not shown.
+            self.update_status("The PDF could not be read", 'error')
+            self._notify(
+                'analyse', 'error',
+                "This PDF could not be read. Check that it opens in a PDF "
+                "viewer, then choose it again.")
 
     def _compute_analysis(self, pdf_path, template_name) -> int:
         """Read a PDF's fields with guessed types. Opens no dialog.
@@ -1726,7 +1769,9 @@ class BulkPDFGenerator:
         All cells have wrap-text formatting applied.
         """
         if not self.analyzed_fields:
-            messagebox.showwarning("No Data", "Please analyze a PDF template first.")
+            self._notify('analyse', 'warning',
+                         "There is nothing to export yet. Choose a PDF form and press "
+                         "Analyze Fields first.")
             return
 
         template_name = self.template_name_var.get() or "template"
@@ -1964,12 +2009,16 @@ class BulkPDFGenerator:
             # show them in the mapping tab so the two never disagree.
             self._refresh_tab2_mappings()
             self.update_status(f"Mapping file saved: {os.path.basename(filepath)}", 'success')
-            messagebox.showinfo("Export Successful", f"Mapping file saved to:\n{filepath}")
+            self._notify('analyse', 'success',
+                         f"The mapping file was saved as {os.path.basename(filepath)}.")
 
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Export mapping failed: %s", crash_summary)
-            messagebox.showerror("Error", f"Failed to export mapping file:\n{str(e)}")
+            self._notify(
+                'analyse', 'error',
+                "The mapping file could not be saved. If a file with that name is "
+                "open in Excel, close it and try again, or save it somewhere else.")
 
     def smart_guess_excel_column(self, pdf_field_name: str) -> str:
         """Normalise a PDF field name for matching against Excel columns.
@@ -1993,12 +2042,16 @@ class BulkPDFGenerator:
     def save_template_config(self):
         """Save template configuration to JSON."""
         if not self.analyzed_fields:
-            messagebox.showwarning("No Data", "Please analyze a PDF template first.")
+            self._notify('analyse', 'warning',
+                         "There is nothing to save yet. Choose a PDF form and press "
+                         "Analyze Fields first.")
             return
 
         template_name = self.template_name_var.get()
         if not template_name:
-            messagebox.showwarning("No Name", "Please provide a template name.")
+            self._notify('analyse', 'warning',
+                         "This template has no name. Press Analyze Fields again and "
+                         "give it one, then save.")
             return
 
         try:
@@ -2056,8 +2109,10 @@ class BulkPDFGenerator:
             # Note if custom mappings were included
             mapping_note = ""
             if field_excel_columns:
-                mapping_note = "\n\nIncludes your custom field mappings."
-            messagebox.showinfo("Saved", f"Template configuration saved to:\n{config_path}{mapping_note}")
+                mapping_note = ", with your column mappings"
+            self._notify(
+                'analyse', 'success',
+                f"The template was saved as {os.path.basename(config_path)}{mapping_note}.")
 
             # Refresh recent templates
             self.populate_recent_templates()
@@ -2065,7 +2120,10 @@ class BulkPDFGenerator:
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Save template failed: %s", crash_summary)
-            messagebox.showerror("Error", f"Failed to save template config:\n{str(e)}")
+            self._notify(
+                'analyse', 'error',
+                "The template could not be saved. Check that the templates folder "
+                "can be written to, then try again.")
 
     # ========== TAB 2: MAP FIELDS ==========
 
@@ -2152,9 +2210,15 @@ class BulkPDFGenerator:
         scroll.pack(fill=tk.BOTH, expand=True)
         self._tab2_mapping_frame = scroll.scrollable_frame
 
-        # ── Buttons ────────────────────────────────────────────────────
-        btn_frame = tk.Frame(container, bg=C['bg_base'])
-        btn_frame.pack(fill=tk.X, pady=(SPACING['element_gap'], 0))
+        # ── Pinned below the scrolling body, as on the other two tabs ──
+        # What just happened on this tab, where a message box used to open.
+        self.status_strip_map = StatusStrip(self.tab2_actions)
+        self.status_strip_map.pack(fill=tk.X, pady=(0, 6))
+        self._notify('map', 'info',
+                     "Each PDF field is filled from the column chosen beside it.")
+
+        btn_frame = tk.Frame(self.tab2_actions, bg=C['bg_base'])
+        btn_frame.pack(fill=tk.X)
 
         self._tab2_auto_btn = ttk.Button(
             btn_frame,
@@ -2481,6 +2545,16 @@ class BulkPDFGenerator:
         """The "Auto-Map All" button: match every field again by name."""
         self._auto_map_fields(overwrite=True)
         self._mapping_edited()
+        total = len(self.analyzed_fields)
+        mapped = sum(1 for f in self.analyzed_fields if f.excel_column)
+        if mapped == total:
+            self._notify('map', 'success',
+                         f"Matched all {total} fields to a column by name.")
+        else:
+            self._notify(
+                'map', 'warning',
+                f"Matched {mapped} of {total} fields to a column by name. Choose a "
+                f"column for the other {total - mapped}, or leave them blank on the PDF.")
 
     def _clear_all_mappings(self):
         """Reset all field→Excel column mappings to unset."""
@@ -2488,6 +2562,9 @@ class BulkPDFGenerator:
             field.excel_column = None
         self._refresh_tab2_mappings()
         self._mapping_edited()
+        self._notify('map', 'info',
+                     "All mappings were cleared. Press Auto-Map All to match them "
+                     "again by name.")
 
     def _update_mapping_status(self):
         """Update the 'X of Y fields mapped' status label in Tab 2."""
@@ -3105,13 +3182,11 @@ class BulkPDFGenerator:
         if not pdf_path or not os.path.exists(pdf_path):
             self._load_failed_tab3("The PDF form could not be found. Choose it "
                                    "with Browse, then load again.")
-            messagebox.showerror("Error", "Please select a valid PDF template file.")
             return
 
         if not excel_path or not os.path.exists(excel_path):
             self._load_failed_tab3("The spreadsheet could not be found. Choose it "
                                    "with Browse, then load again.")
-            messagebox.showerror("Error", "Please select a valid Excel data file.")
             return
 
         # Read the form's fields now if this PDF has not been analysed in
@@ -3138,7 +3213,6 @@ class BulkPDFGenerator:
 
             if not self.pdf_fields:
                 self._load_failed_tab3("This PDF has no fillable form fields.")
-                messagebox.showerror("Error", "The PDF template has no fillable form fields.")
                 return
 
             # Load the spreadsheet. data_loading keeps words like "None" and
@@ -3197,13 +3271,11 @@ class BulkPDFGenerator:
             self.logger.warning("Spreadsheet not loaded: %s", type(e).__name__)
             self._load_failed_tab3(
                 f"{os.path.basename(excel_path)} could not be loaded. {e}")
-            messagebox.showerror("Error", f"Failed to load data:\n{e}")
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Load data failed: %s", crash_summary)
             self._load_failed_tab3(
                 f"{os.path.basename(excel_path)} could not be loaded.")
-            messagebox.showerror("Error", f"Failed to load data:\n{str(e)}")
 
     # Moved to generation.py and data_loading.py; same functions under their
     # old names.
@@ -3693,7 +3765,9 @@ class BulkPDFGenerator:
         # Check if any records are selected
         selected_count = sum(1 for item in self.selected_rows.values() if item['selected'])
         if selected_count == 0:
-            messagebox.showwarning("No Selection", "Please select at least one record to generate.")
+            self._set_strip_tab3(
+                'warning', "No rows are selected. Click a row to select it, or press "
+                           "Select All, then press Generate.")
             return
 
         # The form chosen now must be the form that was analysed. If it was

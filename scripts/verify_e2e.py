@@ -309,14 +309,14 @@ class Run:
 
             def step_refused():
                 # Three files the app cannot read, one after another, before
-                # the good workbook. Boxes asked for here are kept apart from
-                # self.dialogs so each refusal is judged on its own.
+                # the good workbook. No box may open for any of them; one that
+                # does is noted against its file and stays in self.dialogs, so
+                # the pass's own "no message boxes" check fails as well.
                 for label, path, wanted in refused_files:
                     before = len(self.dialogs)
                     app.excel_file_path.set(str(path))
                     app.load_data_tab3()
                     boxes = self.dialogs[before:]
-                    del self.dialogs[before:]
                     kind, text = app._strip_state
                     self.refusals.append({
                         'label': label, 'file': path.name, 'wanted': wanted,
@@ -493,16 +493,9 @@ class Run:
                        f"{r['label']}: the strip names the file")
             self.check(r['nothing_loaded'] and r['generate'] == 'disabled',
                        f"{r['label']}: nothing loaded and Generate stays off")
-            # The plain "Failed to load data" box is still shown beside the
-            # strip, because tests/test_loading_spreadsheets.py asserts it.
-            # When that box goes, change this to "no box at all".
-            expected_box = "messagebox.showerror: ('Error', 'Failed to load data:"
-            only_that_box = (len(r['boxes']) <= 1
-                             and all(b.startswith(expected_box) and r['wanted'] in b
-                                     for b in r['boxes']))
-            self.check(only_that_box,
-                       f"{r['label']}: no dialog except the plain 'Failed to load data' "
-                       f"box ({len(r['boxes'])} shown: {r['boxes'] or 'none'})")
+            self.check(not r['boxes'],
+                       f"{r['label']}: no message box at all "
+                       f"({len(r['boxes'])} shown: {r['boxes'] or 'none'})")
             leaked = [v for v in private_values() if v in r['text']
                       or any(v in b for b in r['boxes'])]
             self.check(not leaked, f"{r['label']}: the message quotes nothing from the file "

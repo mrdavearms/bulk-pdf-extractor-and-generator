@@ -309,15 +309,17 @@ class TestLoadRefusals:
         app = _app(tmp_path, csv)
         app.pdf_template_path.set(str(tmp_path / 'gone.pdf'))
         boxes = _load(app)
-        boxes.showerror.assert_called_once_with(
-            'Error', 'Please select a valid PDF template file.')
+        assert not boxes.mock_calls
+        assert app._strip_state == (
+            'error', 'The PDF form could not be found. Choose it with Browse, then load again.')
         assert app.df is None
 
     def test_missing_spreadsheet(self, tmp_path):
         app = _app(tmp_path, tmp_path / 'gone.xlsx')
         boxes = _load(app)
-        boxes.showerror.assert_called_once_with(
-            'Error', 'Please select a valid Excel data file.')
+        assert not boxes.mock_calls
+        assert app._strip_state == (
+            'error', 'The spreadsheet could not be found. Choose it with Browse, then load again.')
         assert app.df is None
 
     def test_pdf_with_no_form_fields(self, tmp_path):
@@ -332,8 +334,8 @@ class TestLoadRefusals:
         doc.close()
         app.pdf_template_path.set(str(flat))
         boxes = _load(app)
-        boxes.showerror.assert_called_once_with(
-            'Error', 'The PDF template has no fillable form fields.')
+        assert not boxes.mock_calls
+        assert app._strip_state == ('error', 'This PDF has no fillable form fields.')
         assert app.df is None
 
     def test_unreadable_spreadsheet_is_reported_not_raised(self, tmp_path):
@@ -341,10 +343,10 @@ class TestLoadRefusals:
         broken.write_bytes(b'this is not a workbook')
         app = _app(tmp_path, broken)
         boxes = _load(app)
-        assert boxes.showerror.call_count == 1
-        title, message = boxes.showerror.call_args[0]
-        assert title == 'Error'
-        assert message.startswith('Failed to load data:\n')
+        assert not boxes.mock_calls
+        kind, message = app._strip_state
+        assert kind == 'error'
+        assert message.startswith('broken.xlsx could not be loaded. ')
         app.generate_btn_tab3.config.assert_not_called()
 
     def test_the_template_pdf_is_not_left_open(self, tmp_path):

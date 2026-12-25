@@ -112,9 +112,9 @@ class TestTemplateLoadWithMissingPdf(unittest.TestCase):
         from pdf_generator import BulkPDFGenerator
         source = inspect.getsource(BulkPDFGenerator.load_template_config)
         check = source.index("os.path.exists(pdf_path)")
-        success = source.index('messagebox.showinfo("Template Loaded"')
+        success = source.index('f"Loaded the template {self.current_template.template_name}. "')
         self.assertLess(check, success, "existence check must run before the success message")
-        self.assertIn("showerror", source[check:success])
+        self.assertIn("self._notify_template(\n                    'error',", source[check:success])
         # the failed load must not leave a half-set current_template behind
         self.assertLess(check, source.index("self.current_template = template"))
 

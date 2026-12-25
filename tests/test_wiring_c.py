@@ -350,8 +350,9 @@ class TestCaughtErrorsAreLoggedSafely:
         text = read()
         assert 'Template not loaded (damaged)' in text
         assert INVENTED_NAME not in text
-        message = boxes.showerror.call_args[0][1]
-        assert message.startswith('Failed to load template:\n')
+        assert not boxes.mock_calls
+        kind, message = app._notices['analyse']
+        assert kind == 'error' and message.startswith('The template was not loaded. ')
         assert INVENTED_NAME not in message      # plain words, no path
 
     def test_any_other_template_failure(self, logged, tmp_path):
@@ -391,7 +392,10 @@ class TestCaughtErrorsAreLoggedSafely:
         app.template_name_var.set('Fixture form')
         with patched_messagebox() as boxes:
             app.save_template_config()
-        assert boxes.showerror.call_count == 1
+        assert not boxes.mock_calls
+        assert app._notices['analyse'] == (
+            'error', 'The template could not be saved. Check that the templates folder '
+                     'can be written to, then try again.')
         text = read()
         assert 'Save template failed: RuntimeError' in text
         assert INVENTED_NAME not in text

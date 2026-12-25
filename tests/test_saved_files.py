@@ -398,8 +398,10 @@ class TestAppLoadsAV219Template:
         app, boxes, pdf = _load_v219_template_into_app(tmp_path)
 
         assert not boxes.showerror.called, boxes.showerror.call_args
-        boxes.showinfo.assert_called_once_with(
-            'Template Loaded', 'Loaded template: Sample Exam Form 2026')
+        assert not boxes.mock_calls
+        assert app._notices['analyse'] == (
+            'success', 'Loaded the template Sample Exam Form 2026. Choose your '
+                       'spreadsheet, then press Load & Preview Data.')
         assert app.current_template.template_name == 'Sample Exam Form 2026'
         assert app.pdf_template_path.get() == str(pdf)
         assert app.template_name_var.get() == 'Sample Exam Form 2026'
@@ -438,9 +440,10 @@ class TestAppLoadsAV219Template:
             assert saved.pop(key)[:2] == '20'
             expected.pop(key)
         assert saved == expected
-        boxes.showinfo.assert_called_once_with(
-            'Saved',
-            f'Template configuration saved to:\n{saved_path}\n\nIncludes your custom field mappings.')
+        assert not boxes.mock_calls
+        assert app._notices['analyse'] == (
+            'success',
+            'The template was saved as Sample Exam Form 2026.json, with your column mappings.')
         app.populate_recent_templates.assert_called_once_with()
         assert app.current_template == TemplateConfig.from_file(str(saved_path))
 
@@ -448,8 +451,10 @@ class TestAppLoadsAV219Template:
         app = _app_for_templates(tmp_path)
         with patched_messagebox() as boxes:
             app.load_template_config(str(FIXTURES / 'template.json'))   # C:/Users/teacher/...
-        assert boxes.showerror.call_args[0][0] == 'PDF Not Found'
-        assert not boxes.showinfo.called
+        assert not boxes.mock_calls
+        kind, message = app._notices['analyse']
+        assert kind == 'error'
+        assert 'was not loaded: its PDF' in message and 'is no longer where it was' in message
         assert app.current_template is None
         assert app.analyzed_fields == []
         assert app.pdf_template_path.get() == ''
@@ -460,7 +465,9 @@ class TestAppLoadsAV219Template:
         app = _app_for_templates(tmp_path)
         with patched_messagebox() as boxes:
             app.load_template_config(str(bad))
-        assert boxes.showerror.call_args[0][0] == 'Error'
+        assert not boxes.mock_calls
+        kind, message = app._notices['analyse']
+        assert kind == 'error' and message.startswith('The template was not loaded. ')
         assert app.current_template is None
 
 
@@ -470,12 +477,18 @@ class TestAppSaveTemplateGuards:
         app = _app_for_templates(tmp_path)
         with patched_messagebox() as boxes:
             app.save_template_config()
-        assert boxes.showwarning.call_args[0][0] == 'No Data'
+        assert not boxes.mock_calls
+        assert app._notices['analyse'] == (
+            'warning', 'There is nothing to save yet. Choose a PDF form and press '
+                       'Analyze Fields first.')
 
         app.analyzed_fields = [PDFField(
             field_name='Surname', field_type='Text', page=1, length=None,
             is_combed=False, combed_fields=[], rect=(0, 0, 10, 10))]
         with patched_messagebox() as boxes:
             app.save_template_config()
-        assert boxes.showwarning.call_args[0][0] == 'No Name'
+        assert not boxes.mock_calls
+        assert app._notices['analyse'] == (
+            'warning', 'This template has no name. Press Analyze Fields again and '
+                       'give it one, then save.')
         assert os.listdir(app.settings.templates_directory) == []
