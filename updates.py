@@ -1,11 +1,50 @@
 """Build information and the update check for Bulk PDF Generator.
 
-Moved unchanged from pdf_generator.py, which still re-exports every name.
+Moved from pdf_generator.py, which still re-exports every name.
 The update check is the app's only network call and sends nothing about the
 teacher or their students.
 """
 
+import re
 import sys
+
+REPO_URL = 'https://github.com/mrdavearms/bulk-pdf-extractor-and-generator'
+RELEASES_LATEST = REPO_URL + '/releases/latest'
+
+# What a release tag of this app looks like: v2, v2.19, v2.19.1, v3.0-beta.1.
+# The tag becomes part of a link handed to the web browser, so nothing that
+# could change where that link goes (a slash, "..", "?", "#", "%", a space)
+# may be in it.
+_RELEASE_TAG = re.compile(r'v[0-9]+(\.[0-9]+){0,3}(-[A-Za-z0-9.]+)?')
+
+
+def is_release_tag(tag) -> bool:
+    """True if ``tag`` is text shaped like one of this app's release tags."""
+    return isinstance(tag, str) and len(tag) <= 40 and _RELEASE_TAG.fullmatch(tag) is not None
+
+
+def release_link(tag) -> str:
+    """The release page for ``tag`` on this repository, built here.
+
+    For anything that is not a release tag, the repository's "latest release"
+    page. No other link is ever returned.
+    """
+    if is_release_tag(tag):
+        return f'{REPO_URL}/releases/tag/{tag}'
+    return RELEASES_LATEST
+
+
+def _link_for(tag, claimed=None) -> str:
+    """The link to show for ``tag``, given the link the server ``claimed``.
+
+    The claimed link is never passed on. It is only compared: when it is not
+    exactly the page this function would build, something about the answer is
+    off, and the safest page to open is the repository's latest release.
+    """
+    built = release_link(tag)
+    if claimed in (None, '') or claimed == built:
+        return built
+    return RELEASES_LATEST
 
 
 def _get_build_info() -> tuple:
@@ -109,8 +148,11 @@ def check_for_update(current_version: str) -> dict:
     Returns:
         dict with keys:
           'status'   — 'update_available' | 'up_to_date' | 'error'
-          'latest'   — tag string from GitHub (present on non-error)
-          'html_url' — release page URL (present on non-error)
+          'latest'   — tag string from GitHub (present on non-error); always
+                       shaped like a release tag (see is_release_tag)
+          'html_url' — release page URL (present on non-error). Built here
+                       from the checked tag, or the repository's
+                       /releases/latest page; never text from the download.
           'message'  — human-readable error text (present on 'error' only)
     """
     import json
@@ -118,9 +160,7 @@ def check_for_update(current_version: str) -> dict:
     import urllib.error
     import urllib.request
 
-    REPO_URL = 'https://github.com/mrdavearms/bulk-pdf-extractor-and-generator'
     MANIFEST_URL = REPO_URL + '/releases/latest/download/latest.json'
-    RELEASES_LATEST = REPO_URL + '/releases/latest'
     HEADERS = {'User-Agent': 'BulkPDFGenerator-UpdateCheck/1.0'}
 
     def _parse_version(tag: str):
@@ -142,10 +182,11 @@ def check_for_update(current_version: str) -> dict:
             return None  # unreadable manifest — use the redirect
         if not isinstance(data, dict):
             return None
-        tag = str(data.get('version', ''))
-        if not tag.startswith('v'):
-            return None
-        return tag, str(data.get('html_url') or f'{REPO_URL}/releases/tag/{tag}')
+        tag = data.get('version')
+        if not is_release_tag(tag):
+            return None  # not a version this app could have released — use the redirect
+        # The manifest's own link is compared, never used: see _link_for.
+        return tag, _link_for(tag, data.get('html_url'))
 
     def _from_redirect(ctx):
         """(tag, html_url) from the …/releases/latest 302 redirect."""
@@ -153,13 +194,13 @@ def check_for_update(current_version: str) -> dict:
         # urlopen follows the 302, so resp.url is the resolved release page
         # (…/releases/tag/v2.15). HEAD means the body is never transferred.
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
-            html_url = resp.url
-        tag = html_url.rstrip('/').rsplit('/', 1)[-1]
-        if not tag.startswith('v'):
+            landed_on = str(resp.url)
+        tag = landed_on.rstrip('/').rsplit('/', 1)[-1]
+        if not is_release_tag(tag):
             # No releases published yet — GitHub serves the releases index
             # instead of redirecting to a tag.
-            raise ValueError(f'no release tag in {html_url}')
-        return tag, html_url
+            raise ValueError('no release tag in the page GitHub redirected to')
+        return tag, _link_for(tag, landed_on.rstrip('/'))
 
     # Don't prompt dev/source-run users — they have no installed version to update
     if not current_version.startswith('v'):
@@ -169,11 +210,11 @@ def check_for_update(current_version: str) -> dict:
 
     for ctx in _ssl_contexts():
         try:
+            # The Download button hands html_url to webbrowser.open, which on
+            # Windows can launch file: or UNC paths. Both helpers return a
+            # link built by release_link/_link_for, so it is only ever this
+            # repository's tag page or its latest-release page.
             latest_tag, html_url = _from_manifest(ctx) or _from_redirect(ctx)
-            # The Download button hands this to webbrowser.open, which on
-            # Windows can launch file: or UNC paths. Only ever open this repo.
-            if not html_url.startswith(REPO_URL + '/'):
-                html_url = RELEASES_LATEST
 
             is_newer = _parse_version(latest_tag) > _parse_version(current_version)
             return {
@@ -194,11 +235,18 @@ def check_for_update(current_version: str) -> dict:
     return {'status': 'error', 'message': last_error}
 
 
-def _should_check_for_update(last_check_iso: str, today_iso: str) -> bool:
+def _should_check_for_update(last_check_iso: str, today_iso: str, enabled=True) -> bool:
     """Return True if an automatic update check is due today.
 
     Checks at most once per calendar day. An empty value (never checked) or a
     malformed stored value is treated as due, rather than silently disabling
     checks forever. ``today_iso`` is the caller's current date as YYYY-MM-DD.
+
+    ``enabled`` is ``settings.update_check_enabled``. Only a real ``False``
+    switches the automatic check off; it is then never due. The manual
+    "Check for updates" button calls check_for_update directly and is not
+    affected.
     """
+    if enabled is False:
+        return False
     return (last_check_iso or "").strip() != today_iso
