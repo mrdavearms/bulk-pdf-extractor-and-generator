@@ -101,3 +101,17 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   "completely offline" and "entirely offline" in those files finds nothing.
 - Blocked once and fixed: the first commit attempt claimed the smoke result in its message before the
   run had finished. The run was done first, then committed.
+
+## Stage 2, stream B (right data in every PDF) modules DONE, merged 25 December 2026; wiring owed
+
+- Branch `worktree-agent-a228d534702ac6274` (cff9a2f) merged. `pytest tests/ -q`: 582 passed, 122
+  subtests passed. `verify_e2e: PASSED`. The coordinator read the changes to `generation.py` and
+  `field_values.py`.
+- B1, B2, B3, B5 built with failing-first tests. Measured on the VCAA sample form: "Łukasz Žižek" and
+  "Zoë O’Brien" draw correctly; "Nguyễn Thị Ánh" draws as "Nguy?n Th? Ánh"; "李小龙" draws as "???".
+  The app now warns for the last two.
+- NOT YET LIVE for a teacher: B1, B5 and the screen side of B6 need `load_data_tab3` wired to
+  `data_loading.load_table` (ready patch in `docs/excellence/wiring/B.md`). That waits for S1, which
+  owns `pdf_generator.py` now.
+- OPEN: row numbers in file names (`Row_2_...`) and in `app.log` still count from 1, not from Excel's
+  row number. See DECISIONS.

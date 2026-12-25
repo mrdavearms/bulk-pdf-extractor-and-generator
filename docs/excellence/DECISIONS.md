@@ -27,3 +27,11 @@ are in `PLAN.md`. Each entry: date, choice, why, how to undo.
   the design system. Undo: remove the clamp in `theme.py`.
 - 25 Dec 2026. The Inter typeface preference is dropped: Segoe UI on Windows, Helvetica Neue on macOS.
 - 25 Dec 2026. Comb-field rows in tables are ink, not teal. Why: teal rows read as links.
+- 25 Dec 2026. Row numbers. Stage 1 wrote tests that pin today's numbering (`Row_1_...` file names,
+  "spreadsheet row 1" in app.log). The plan (B6) says every row number a teacher sees must equal the
+  row number Excel shows. Decision: the coordinator changes those expected values during wiring, in a
+  commit of its own, so the summary file, the screen, the log and the fallback file name all agree.
+  Why: a summary that says row 3 for a file called `Row_2_` sends a teacher to the wrong student.
+  This only affects the fallback file name used when a row has no name or ID. Undo: revert that commit.
+- 25 Dec 2026. A spreadsheet with headings and no rows is now refused with a plain message (it used to
+  load an empty table). A CSV whose rows end in a stray comma no longer shifts every value one column.
