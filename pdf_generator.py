@@ -112,6 +112,8 @@ class BulkPDFGenerator:
     _generating = False          # True from Generate until the batch has ended
     _cancel_requested = False    # set by Cancel / "Stop and close"; the worker checks it between rows
     _generation_thread = None
+    _loading = False             # True while the Load button's worker reads the spreadsheet
+    _load_token = 0              # goes up with every read begun or abandoned; a late result is dropped
     _strip_state = ('info', '')  # (kind, text) last shown in the Generate tab's status strip
     _load_counts = None          # (rows, ready, to check) from the last preview
     _validation_notes = 0        # notes under Validation beyond the per-row ones
@@ -2645,7 +2647,7 @@ class BulkPDFGenerator:
         btn_row.pack(fill=tk.X, pady=(SPACING['element_gap'], 0))
         # The filled button until data is loaded; after that Generate is the
         # one filled button and this becomes the quiet outline.
-        self.load_btn_tab3 = ttk.Button(btn_row, text="Load & Preview Data", command=self.load_data_tab3, bootstyle='primary')
+        self.load_btn_tab3 = ttk.Button(btn_row, text="Load & Preview Data", command=self.load_pressed_tab3, bootstyle='primary')
         self.load_btn_tab3.pack()
 
         # Shown after the form was read automatically (no Analyse press):
@@ -3051,6 +3053,9 @@ class BulkPDFGenerator:
         )
         if filepath:
             self.pdf_template_path.set(filepath)
+            self._abandon_read_tab3(
+                "The PDF form was changed while the spreadsheet was being read. "
+                "Press Load & Preview Data to load it again.")
 
     def select_excel_tab3(self):
         """Select Excel file in Tab 3."""
@@ -3060,6 +3065,9 @@ class BulkPDFGenerator:
         )
         if filepath:
             self.excel_file_path.set(filepath)
+            self._abandon_read_tab3(
+                "The spreadsheet was changed while the last one was being read. "
+                f"Press Load & Preview Data to load {os.path.basename(filepath)}.")
 
     def select_output_dir_tab3(self):
         """Select output directory for generated PDFs."""
@@ -3162,68 +3170,112 @@ class BulkPDFGenerator:
         dialog.wait_window()
         return result['choice']
 
-    def load_data_tab3(self):
-        """Load Excel data for Tab 3 (original functionality)."""
-        pdf_path = self.pdf_template_path.get()
-        excel_path = self.excel_file_path.get()
+    def load_pressed_tab3(self):
+        """The Load button: read the spreadsheet without freezing the window."""
+        self.load_data_tab3(background=True)
 
-        if self._generating:
-            # The batch on screen belongs to the data already loaded.
-            self._set_strip_tab3(
-                'warning', "PDFs are still being created. Wait for them to "
-                           "finish, or press Cancel, before loading again.")
-            return
+    def load_data_tab3(self, background=False, _read=None):
+        """Load the spreadsheet for Tab 3 and show it.
 
-        # Whatever happens next, the last batch's result no longer describes
-        # what is on screen.
-        self._clear_run_display_tab3()
+        Called plainly, the file is read before this returns (the build check
+        and the tests rely on that). With background=True, the Load button,
+        the strip says "Reading <file name>...", Load and Generate go off, and
+        the file is read on a worker thread: a big workbook takes seconds and
+        the window used to freeze. The worker hands back
+        _read = (token, pdf_path, excel_path, result) and this runs again on
+        the main thread to finish. Only the read itself is off the main
+        thread: analysis (PyMuPDF), the sheet picker and the preview are not.
+        """
+        if _read is None:
+            pdf_path = self.pdf_template_path.get()
+            excel_path = self.excel_file_path.get()
 
-        # Validate paths
-        if not pdf_path or not os.path.exists(pdf_path):
-            self._load_failed_tab3("The PDF form could not be found. Choose it "
-                                   "with Browse, then load again.")
-            return
+            if self._generating:
+                # The batch on screen belongs to the data already loaded.
+                self._set_strip_tab3(
+                    'warning', "PDFs are still being created. Wait for them to "
+                               "finish, or press Cancel, before loading again.")
+                return
+            if self._loading:
+                return   # one read at a time; the strip already says "Reading..."
 
-        if not excel_path or not os.path.exists(excel_path):
-            self._load_failed_tab3("The spreadsheet could not be found. Choose it "
-                                   "with Browse, then load again.")
-            return
+            # Whatever happens next, the last batch's result no longer describes
+            # what is on screen.
+            self._clear_run_display_tab3()
 
-        # Read the form's fields now if this PDF has not been analysed in
-        # this session, so checkboxes, dropdowns and dates are filled as what
-        # they are. Before the columns are matched below, and never for a
-        # form that is already analysed.
-        if self._pdf_needs_analysis(pdf_path):
-            if not self._analyse_for_generate(pdf_path):
+            # Validate paths
+            if not pdf_path or not os.path.exists(pdf_path):
+                self._load_failed_tab3("The PDF form could not be found. Choose it "
+                                       "with Browse, then load again.")
+                return
+
+            if not excel_path or not os.path.exists(excel_path):
+                self._load_failed_tab3("The spreadsheet could not be found. Choose it "
+                                       "with Browse, then load again.")
+                return
+
+            # Read the form's fields now if this PDF has not been analysed in
+            # this session, so checkboxes, dropdowns and dates are filled as what
+            # they are. Before the columns are matched below, and never for a
+            # form that is already analysed.
+            if self._pdf_needs_analysis(pdf_path):
+                if not self._analyse_for_generate(pdf_path):
+                    return
+        else:
+            token, pdf_path, excel_path, result = _read
+            if token != self._load_token or self._closing:
+                return   # a later load took over, or the window is closing
+            background = True
+            self._end_loading_tab3()
+            if (self.pdf_template_path.get() != pdf_path
+                    or self.excel_file_path.get() != excel_path):
+                self._set_strip_tab3(
+                    'info', "The files were changed while the spreadsheet was being "
+                            "read. Press Load & Preview Data to load them.")
                 return
 
         try:
-            # Load PDF and get field names. Close the reader as soon as the
-            # field-name strings are hoisted out — pypdf 6.x keys are plain
-            # str but values are pypdf.generic objects that need the open
-            # file handle, so never store fields.values() past the close.
-            # Without this finally block the template PDF stays locked on
-            # Windows until the app exits or GC runs.
-            reader = PdfReader(pdf_path)
-            try:
-                fields = reader.get_fields()
-                self.pdf_fields = list(fields.keys()) if fields else []
-            finally:
-                reader.close()
+            if _read is None:
+                # Load PDF and get field names. Close the reader as soon as the
+                # field-name strings are hoisted out — pypdf 6.x keys are plain
+                # str but values are pypdf.generic objects that need the open
+                # file handle, so never store fields.values() past the close.
+                # Without this finally block the template PDF stays locked on
+                # Windows until the app exits or GC runs.
+                reader = PdfReader(pdf_path)
+                try:
+                    fields = reader.get_fields()
+                    self.pdf_fields = list(fields.keys()) if fields else []
+                finally:
+                    reader.close()
 
-            if not self.pdf_fields:
-                self._load_failed_tab3("This PDF has no fillable form fields.")
-                return
+                if not self.pdf_fields:
+                    self._load_failed_tab3("This PDF has no fillable form fields.")
+                    return
 
-            # Load the spreadsheet. data_loading keeps words like "None" and
-            # "N/A" as text, reads UTF-16 CSVs, and raises SpreadsheetError
-            # with a plain sentence when the file cannot be read. It uses no
-            # Tk; the sheet picker runs here, on the main thread.
-            loaded = data_loading.load_table(excel_path)
+                # Load the spreadsheet. data_loading keeps words like "None" and
+                # "N/A" as text, reads UTF-16 CSVs, and raises SpreadsheetError
+                # with a plain sentence when the file cannot be read. It uses no
+                # Tk, so the Load button reads it on a worker thread.
+                if background:
+                    self._read_in_background_tab3(pdf_path, excel_path)
+                    return
+                loaded = data_loading.load_table(excel_path)
+            elif isinstance(result, Exception):
+                raise result        # what the worker caught: reported below
+            else:
+                loaded = result
             if loaded.df is None:                       # several sheets: ask which
+                # The sheet picker is a window: main thread only.
                 chosen_sheet = self._pick_excel_sheet(loaded.sheet_names)
                 if chosen_sheet is None:
+                    if background:
+                        self._set_strip_tab3(
+                            'info', "No sheet was chosen, so nothing was loaded.")
                     return  # User cancelled the dialog
+                if background:
+                    self._read_in_background_tab3(pdf_path, excel_path, chosen_sheet)
+                    return
                 loaded = data_loading.load_table(excel_path, sheet=chosen_sheet)
             self.df = loaded.df
             self._duplicate_headers = loaded.duplicate_headers
@@ -3276,6 +3328,56 @@ class BulkPDFGenerator:
             self.logger.error("Load data failed: %s", crash_summary)
             self._load_failed_tab3(
                 f"{os.path.basename(excel_path)} could not be loaded.")
+
+    def _read_in_background_tab3(self, pdf_path, excel_path, sheet=None):
+        """Main thread: say "Reading...", switch the buttons off, start the worker."""
+        self._load_token += 1
+        self._loading = True
+        name = os.path.basename(excel_path)
+        self._set_strip_tab3('info', f"Reading {name}...")
+        self._set_status_bar(f"Reading {name}...")
+        if hasattr(self, 'load_btn_tab3'):
+            self.load_btn_tab3.config(state=tk.DISABLED)
+        self.generate_btn_tab3.config(state=tk.DISABLED)
+        threading.Thread(
+            target=self._read_spreadsheet_tab3,
+            args=(self._load_token, pdf_path, excel_path, sheet),
+            daemon=True,     # a read still running never keeps the app open
+        ).start()
+
+    def _read_spreadsheet_tab3(self, token, pdf_path, excel_path, sheet):
+        """Worker thread: read the file and hand the result to the main thread.
+
+        pandas and openpyxl only. Whatever goes wrong is handed back too, and
+        reported by load_data_tab3 exactly as for a plain call. Nothing is
+        posted once the window is closing.
+        """
+        try:
+            if sheet is None:
+                result = data_loading.load_table(excel_path)
+            else:
+                result = data_loading.load_table(excel_path, sheet=sheet)
+        except Exception as e:
+            result = e
+        self._post_to_ui(self.load_data_tab3, False, (token, pdf_path, excel_path, result))
+
+    def _end_loading_tab3(self):
+        """Main thread: the read is over (or abandoned); Load comes back on."""
+        self._loading = False
+        if hasattr(self, 'load_btn_tab3'):
+            self.load_btn_tab3.config(state=tk.NORMAL)
+        # Rows loaded earlier are still listed: they can be generated again.
+        if (self.df is not None and not self._generating
+                and any(item['selected'] for item in self.selected_rows.values())):
+            self.generate_btn_tab3.config(state=tk.NORMAL)
+
+    def _abandon_read_tab3(self, message):
+        """A different file was chosen while one was being read: drop that read."""
+        if not self._loading:
+            return
+        self._load_token += 1        # the late result will not match
+        self._end_loading_tab3()
+        self._set_strip_tab3('info', message)
 
     # Moved to generation.py and data_loading.py; same functions under their
     # old names.
@@ -3747,7 +3849,7 @@ class BulkPDFGenerator:
             text = "Generate PDF for 1 Record"
         else:
             text = f"Generate PDFs for {selected} Records"
-        ready = selected > 0 and not self._generating
+        ready = selected > 0 and not self._generating and not self._loading
         self.generate_btn_tab3.config(text=text, state=tk.NORMAL if ready else tk.DISABLED)
 
     def start_generation_tab3(self, confirmed=False):
@@ -3759,7 +3861,7 @@ class BulkPDFGenerator:
         """
         # One batch at a time. The flag, not the button's state, is what
         # stops a second worker: button state can be changed from elsewhere.
-        if self._generating:
+        if self._generating or self._loading:
             return
 
         # Check if any records are selected

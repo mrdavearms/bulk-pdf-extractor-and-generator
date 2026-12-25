@@ -10,7 +10,9 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
   2. Opens the real BulkPDFGenerator window (hidden) under a running Tk main
      loop, so the generation worker's root.after() calls behave as they do for
      a teacher. Analyse -> Load data -> Generate, with the field-type dialog
-     answered by its own Apply button.
+     answered by its own Apply button. Load is the real Load button: the
+     file is read on a worker thread while the strip says "Reading <file
+     name>..." and Load and Generate are off.
   3. Opens every PDF it wrote with pypdf and checks each field value.
   4. Reads the app.log every pass wrote and fails if any invented name, ID or
      cell value is in it, or if the start-up line is missing.
@@ -213,6 +215,7 @@ class Run:
         self.startup_status = ''   # the status bar's text as the window opened
         self.students = students_for(mode)
         self.count_line = None     # the check's count line once the data had loaded
+        self.loads = []            # each press of Load: what the window said while reading
         self.confirm = {}          # 'too-long' pass: what the inline question did
 
     def check(self, ok, message):
@@ -307,29 +310,50 @@ class Run:
                     app.analyze_pdf_fields()
                 root.after(200, step_refused if refused_files else step_load)
 
-            def step_refused():
+            def press_load(path, then):
+                # The real Load button: the file is read on a worker thread,
+                # so note what the window says meanwhile and wait for it.
+                app.excel_file_path.set(str(path))
+                app.load_btn_tab3.invoke()
+                self.loads.append({
+                    'file': path.name, 'reading': app._loading,
+                    'strip': app._strip_state,
+                    'load': str(app.load_btn_tab3.cget('state')),
+                    'generate': str(app.generate_btn_tab3.cget('state'))})
+
+                def wait(n):
+                    if app._loading and n < 300:
+                        root.after(50, wait, n + 1)
+                        return
+                    self.loads[-1]['finished'] = not app._loading
+                    self.loads[-1]['load_after'] = str(app.load_btn_tab3.cget('state'))
+                    then()
+                root.after(50, wait, 0)
+
+            def step_refused(n=0):
                 # Three files the app cannot read, one after another, before
                 # the good workbook. No box may open for any of them; one that
                 # does is noted against its file and stays in self.dialogs, so
                 # the pass's own "no message boxes" check fails as well.
-                for label, path, wanted in refused_files:
-                    before = len(self.dialogs)
-                    app.excel_file_path.set(str(path))
-                    app.load_data_tab3()
-                    boxes = self.dialogs[before:]
+                if n == len(refused_files):
+                    root.after(100, step_load)
+                    return
+                label, path, wanted = refused_files[n]
+                before = len(self.dialogs)
+
+                def refused():
                     kind, text = app._strip_state
                     self.refusals.append({
                         'label': label, 'file': path.name, 'wanted': wanted,
-                        'kind': kind, 'text': text, 'boxes': boxes,
+                        'kind': kind, 'text': text, 'boxes': self.dialogs[before:],
                         'nothing_loaded': app.df is None,
                         'generate': str(app.generate_btn_tab3.cget('state'))})
-                root.after(100, step_load)
+                    step_refused(n + 1)
+                press_load(path, refused)
 
             def step_load():
-                app.excel_file_path.set(str(self.xlsx))
                 app.output_dir_path.set(str(self.out_dir))
-                app.load_data_tab3()
-                root.after(500, step_generate)
+                press_load(self.xlsx, lambda: root.after(500, step_generate))
 
             def strip_buttons():
                 return [str(b.cget('text')) for b in app.status_strip_tab3.buttons]
@@ -415,6 +439,7 @@ class Run:
         self.check(self.completed is not None, "generation finished")
         self.check(self.workers == 1, f"one generation worker ran (ran: {self.workers})")
         expected = 1 if self.mode == 'cancel' else len(STUDENTS)
+        self.check_loads()
         self.check_preflight(app)
         if self.completed:
             args, kwargs = self.completed
@@ -453,6 +478,20 @@ class Run:
                    "Generate is back on after the batch")
         self.check(app.progress_frame_tab3.winfo_manager() == '',
                    "progress bar and Cancel are put away after the batch")
+
+    def check_loads(self):
+        """Each press of Load read the file off the main thread and said so."""
+        expected = 4 if self.mode == 'refused' else 1
+        self.check(len(self.loads) == expected,
+                   f"Load was pressed {len(self.loads)} time(s)")
+        for load in self.loads:
+            said = load['strip'] == ('info', f"Reading {load['file']}...")
+            self.check(load['reading'] and said,
+                       f"{load['file']}: the strip said it was being read ({load['strip'][1]!r})")
+            self.check(load['load'] == 'disabled' and load['generate'] == 'disabled',
+                       f"{load['file']}: Load and Generate were off while it was read")
+            self.check(load.get('finished') and load.get('load_after') == 'normal',
+                       f"{load['file']}: the read finished and Load came back on")
 
     def check_preflight(self, app):
         """The check before generating, as the teacher saw it."""
