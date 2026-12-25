@@ -124,9 +124,13 @@ class TestOutputPdfWrittenAtomically(unittest.TestCase):
 class TestOutputFilenameLength(unittest.TestCase):
 
     def test_filename_stem_is_capped(self):
+        # The naming statements moved from run_generation_tab3 to
+        # generation.build_output_name; the worker must still use it.
+        import generation
         from pdf_generator import BulkPDFGenerator
-        src = inspect.getsource(BulkPDFGenerator.run_generation_tab3)
-        self.assertIn("stem[:120]", src)
+        self.assertIn("stem[:120]", inspect.getsource(generation.build_output_name))
+        self.assertIn("generation.build_output_name(",
+                      inspect.getsource(BulkPDFGenerator.run_generation_tab3))
 
 
 class TestUpdateLinkStaysOnThisRepo(unittest.TestCase):

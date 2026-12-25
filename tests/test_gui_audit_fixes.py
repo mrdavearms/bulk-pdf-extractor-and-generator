@@ -225,8 +225,12 @@ class TestUnmappedFieldsAreLeftBlank(unittest.TestCase):
             self.assertTrue(any("blank" in w for w in warns), warns)
 
     def test_no_by_name_fallback_remains_in_generation(self):
+        import generation
         from pdf_generator import BulkPDFGenerator
+        # build_output_name holds statements that used to be inside
+        # run_generation_tab3, so it is checked as part of it.
         for meth in (BulkPDFGenerator._generate_single_pdf, BulkPDFGenerator.run_generation_tab3,
+                     generation.build_output_name,
                      BulkPDFGenerator.validate_data_tab3, BulkPDFGenerator.show_preview_tab3):
             self.assertIsNone(re.search(r"excel_column or \w+\.field_name", inspect.getsource(meth)),
                               meth.__name__)

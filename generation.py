@@ -139,6 +139,66 @@ def find_missing_fields(analyzed_fields, pdf_field_names) -> list:
     return missing
 
 
+def _safe(val):
+    """Sanitise a value for use in filenames."""
+    return "".join(c for c in str(val) if c.isalnum() or c in ' -_').strip()
+
+
+def build_output_name(ctx, row, idx, critical):
+    """Name the PDF for one spreadsheet row.
+
+    The statements are the ones that used to sit inline in
+    BulkPDFGenerator.run_generation_tab3, in the same order. ``critical``
+    is the list of identifier fields; ``idx`` is the row's index label.
+
+    Returns (name_parts, blank_critical, filename): the sanitised
+    identifier values used in the name, the identifier fields this row
+    has no value for, and the file name ending in ".pdf".
+    """
+    row_dict = {str(col).lower(): val for col, val in row.items()}
+    name_parts = []
+    blank_critical = []   # identifiers this row has no value for
+    for cf in critical:
+        col_key = (cf.excel_column or '').lower()
+        val = str(row_dict.get(col_key, '')).strip() if col_key else ''
+        if val and val.lower() != 'nan':
+            if len(name_parts) < 3:
+                name_parts.append(_safe(val))
+        else:
+            blank_critical.append(cf.field_name)
+    if not name_parts:
+        name_parts = [f"Row_{idx+1}"]
+
+    # Template name + optional school info
+    safe_template = _safe(ctx.get('template_name', 'Form'))
+    suffix_parts = [safe_template]
+    safe_school = _safe(ctx['school_name'])
+    safe_year = _safe(ctx['school_year'])
+    if safe_school:
+        suffix_parts.append(safe_school)
+    if safe_year:
+        suffix_parts.append(safe_year)
+
+    # Cap the name so a deep OneDrive folder stays under the
+    # Windows 260-character path limit; the "(n)" suffix below
+    # separates any names the cap makes identical.
+    stem = f"{'_'.join(name_parts)}_{' '.join(suffix_parts)}"
+    filename = f"{stem[:120].rstrip(' _-')}.pdf"
+    return name_parts, blank_critical, filename
+
+
+def unique_output_path(output_path):
+    """Return output_path, or the first free "name (n).pdf" beside it."""
+    # Avoid overwriting existing files (e.g. duplicate names, re-runs)
+    if os.path.exists(output_path):
+        base, ext = os.path.splitext(output_path)
+        counter = 1
+        while os.path.exists(f"{base} ({counter}){ext}"):
+            counter += 1
+        output_path = f"{base} ({counter}){ext}"
+    return output_path
+
+
 def _generate_single_pdf(self, ctx, row_data, output_path):
     """Generate a single PDF with combed field support.
 

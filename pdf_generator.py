@@ -3044,10 +3044,6 @@ class BulkPDFGenerator:
                 error_details = []
                 warning_details = []  # advisory notes for rows that DID generate
 
-                # Helper: sanitise a value for use in filenames
-                def _safe(val):
-                    return "".join(c for c in str(val) if c.isalnum() or c in ' -_').strip()
-
                 critical = [f for f in ctx['analyzed_fields'] if f.is_critical]
                 import time as _time
                 _last_progress_time = _time.monotonic()
@@ -3064,44 +3060,10 @@ class BulkPDFGenerator:
                     # index but .loc stays correct if the index is ever
                     # non-default — preventing a silent wrong-row fill.
                     row = ctx['df'].loc[idx]
-                    row_dict = {str(col).lower(): val for col, val in row.items()}
-                    name_parts = []
-                    blank_critical = []   # identifiers this row has no value for
-                    for cf in critical:
-                        col_key = (cf.excel_column or '').lower()
-                        val = str(row_dict.get(col_key, '')).strip() if col_key else ''
-                        if val and val.lower() != 'nan':
-                            if len(name_parts) < 3:
-                                name_parts.append(_safe(val))
-                        else:
-                            blank_critical.append(cf.field_name)
-                    if not name_parts:
-                        name_parts = [f"Row_{idx+1}"]
-
-                    # Template name + optional school info
-                    safe_template = _safe(ctx.get('template_name', 'Form'))
-                    suffix_parts = [safe_template]
-                    safe_school = _safe(ctx['school_name'])
-                    safe_year = _safe(ctx['school_year'])
-                    if safe_school:
-                        suffix_parts.append(safe_school)
-                    if safe_year:
-                        suffix_parts.append(safe_year)
-
-                    # Cap the name so a deep OneDrive folder stays under the
-                    # Windows 260-character path limit; the "(n)" suffix below
-                    # separates any names the cap makes identical.
-                    stem = f"{'_'.join(name_parts)}_{' '.join(suffix_parts)}"
-                    filename = f"{stem[:120].rstrip(' _-')}.pdf"
-                    output_path = os.path.join(output_folder, filename)
-
-                    # Avoid overwriting existing files (e.g. duplicate names, re-runs)
-                    if os.path.exists(output_path):
-                        base, ext = os.path.splitext(output_path)
-                        counter = 1
-                        while os.path.exists(f"{base} ({counter}){ext}"):
-                            counter += 1
-                        output_path = f"{base} ({counter}){ext}"
+                    name_parts, blank_critical, filename = generation.build_output_name(
+                        ctx, row, idx, critical)
+                    output_path = generation.unique_output_path(
+                        os.path.join(output_folder, filename))
 
                     try:
                         row_warnings = list(self._generate_single_pdf(ctx, row, output_path) or [])

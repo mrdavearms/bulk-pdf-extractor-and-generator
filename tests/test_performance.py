@@ -324,6 +324,12 @@ def test_generation_completion_uses_no_messagebox():
     worker = inspect.getsource(BulkPDFGenerator.run_generation_tab3)
     assert "messagebox" not in worker, \
         "the generation worker must not raise a modal from a background thread"
+    # The worker's naming and filling code now lives in generation.py and
+    # runs on the same background thread.
+    import generation
+    assert "generation.build_output_name(" in worker
+    assert "messagebox" not in inspect.getsource(generation), \
+        "generation.py runs on the worker thread: no modal dialogs"
 
 
 def test_generation_warnings_are_logged():
