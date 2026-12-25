@@ -104,7 +104,7 @@ class TestAnalyseTab:
         _press(app.analyze_pdf_fields)
         assert app._notices['analyse'] == (
             'error', "The PDF form could not be found. Choose it with Browse, "
-                     "then press Analyze Fields.")
+                     "then press Analyse Fields.")
 
     def test_a_pdf_with_no_form_fields(self, tmp_path):
         app = _app(tmp_path)
@@ -163,7 +163,7 @@ class TestAnalyseTab:
         _press(app.export_mapping_file)
         assert app._notices['analyse'] == (
             'warning', "There is nothing to export yet. Choose a PDF form and press "
-                       "Analyze Fields first.")
+                       "Analyse Fields first.")
 
     def test_export_names_the_file_and_not_its_folder(self, tmp_path):
         app = _app(tmp_path)
@@ -193,11 +193,11 @@ class TestAnalyseTab:
         _press(app.save_template_config)
         assert app._notices['analyse'] == (
             'warning', "There is nothing to save yet. Choose a PDF form and press "
-                       "Analyze Fields first.")
+                       "Analyse Fields first.")
         _with_fields(app, tmp_path)
         _press(app.save_template_config)
         assert app._notices['analyse'] == (
-            'warning', "This template has no name. Press Analyze Fields again and "
+            'warning', "This template has no name. Press Analyse Fields again and "
                        "give it one, then save.")
 
     def test_save_names_the_file_and_says_the_mappings_went_too(self, tmp_path):
@@ -254,7 +254,7 @@ class TestLoadingATemplate:
         _press(lambda: app.load_template_config(str(self._template(tmp_path, gone))))
         message = ("The template Sample Exam Form 2026 was not loaded: its PDF, "
                    "Sample Exam Form.pdf, is no longer where it was. Choose the PDF with "
-                   "Browse on the Analyze Template tab and press Analyze Fields.")
+                   "Browse on the Analyse Form tab and press Analyse Fields.")
         assert app._notices['analyse'] == ('error', message)
         assert app._strip_state == ('error', message)
         assert app.current_template is None
@@ -411,7 +411,7 @@ class TestDialogs:
     def test_template_name_cannot_be_blank(self):
         dialog = _dialog(dialogs.TemplateNameDialog, name_var=Var('   '))
         dialog.on_save()
-        assert dialog.problem_text == "Enter a name for this template, then press Analyze."
+        assert dialog.problem_text == "Enter a name for this template, then press Analyse."
         dialog.destroy.assert_not_called()
         dialog.name_var.set('Camp Form')
         dialog.on_save()

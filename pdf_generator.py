@@ -19,6 +19,7 @@ import webbrowser
 import tkinter as tk
 import ttkbootstrap as ttk
 from tkinter import filedialog, messagebox
+import tkinter.font as tkfont
 from datetime import datetime
 import pandas as pd
 from pypdf import PdfReader
@@ -51,6 +52,9 @@ from theme import (
     COLORS, SPACING, font,
     apply_dark_theme, resolve_font_family, setup_treeview_tags,
     bind_treeview_hover, STRIP_FRAME, STRIP_LABEL,
+    FONT_SIZE_SMALL, FONT_SIZE_BODY, FONT_SIZE_HEADING, FONT_SIZE_TITLE,
+    FONT_SIZE_DISPLAY, SPACE_XS, SPACE_SM, SPACE_MD, SPACE_LG, SPACE_XL, SPACE_XXL,
+    FOCUS_RING_WIDTH,
 )
 from markdown_renderer import load_and_render
 import combine_pdf
@@ -63,7 +67,13 @@ import smoke_mode
 from generation import (
     _DATE_KEYWORDS, MIN_EXCEL_DATE_SERIAL, MAX_EXCEL_DATE_SERIAL, _guess_data_type,
 )
-from widgets import ScrollableFrame, StatusStrip
+import sample_files
+from widgets import (
+    ScrollableFrame, StatusStrip, PathEntry, LinkLabel, Tooltip, EmptyNote,
+    elide, wrap_to_width, wheel_units, shortcut_table, shortcut_words,
+    select_all_sequences,
+    install_keyboard,
+)
 from dialogs import (
     SchoolSetupDialog, TemplateNameDialog, FieldTypeAuditDialog, _field_type_detail,
 )
@@ -117,6 +127,7 @@ class BulkPDFGenerator:
     _strip_state = ('info', '')  # (kind, text) last shown in the Generate tab's status strip
     _load_counts = None          # (rows, ready, to check) from the last preview
     _validation_notes = 0        # notes under Validation beyond the per-row ones
+    _blank_fields_noted = 0      # of those, fields with no column (not a fault)
     _review_offer_tab3 = False   # the "Review field types" line is showing
     _strip_buttons = ()          # (label, command) pairs shown in the strip for a question
     _check_counts = None         # (ready, with a problem, to check) among the rows last checked
@@ -162,6 +173,7 @@ class BulkPDFGenerator:
 
         # Settings — resolve data dir with fallback for network-redirected Documents
         _data_dir = _resolve_data_dir()
+        self._data_dir = _data_dir   # the Sample folder lives here
 
         # Logging first, so a failure in anything below is on record.
         self.logger = _setup_app_logging(_data_dir)
@@ -197,8 +209,8 @@ class BulkPDFGenerator:
         self._tab2_file_label = None                # shows current Excel file path
         self._tab2_auto_btn = None                  # "Auto-Map All" button
         self._tab2_clear_btn = None                 # "Clear All Mappings" button
-        self._tab2_banner_frame = None              # guidance banner frame
-        self._tab2_banner_label = None              # guidance banner text
+        self._tab2_banner_frame = None              # the old banner: gone, the strip speaks
+        self._tab2_banner_label = None
 
         # Tab 3 (Generate) state - from original app
         self.df = None
@@ -219,6 +231,10 @@ class BulkPDFGenerator:
         # line in the status bar. Never a message box at start-up.
         if self._settings_notice:
             self._set_status_bar(self._settings_notice, 'warning')
+
+        # The keyboard starts where a teacher starts: the first-run card if
+        # it is showing, otherwise the step that comes next.
+        self.root.after(1, self._initial_focus)
 
         # Non-intrusive once-per-day update check, deferred so the window paints
         # first. Result surfaces as an inline banner (never a modal pop-up).
@@ -444,7 +460,7 @@ class BulkPDFGenerator:
         else:
             tk.Label(title_row,
                 text="\u25c6",
-                font=font(18),
+                font=font(16),
                 fg=C['accent'],
                 bg=C['bg_surface'],
             ).pack(side=tk.LEFT, padx=(0, 8))
@@ -456,11 +472,11 @@ class BulkPDFGenerator:
         ).pack(side=tk.LEFT)
 
         tk.Label(title_area,
-            text="Generate filled PDFs from spreadsheet data",
+            text="Fills in a PDF form for every row of your spreadsheet",
             font=font(10),
             fg=C['text_secondary'],
             bg=C['bg_surface'],
-        ).pack(anchor=tk.W, padx=(30, 0))
+        ).pack(anchor=tk.W, padx=(32, 0))
 
         # Fills the space beside the title so a long template name wraps
         # instead of being cut off (150% scaling, 1000px window).
@@ -471,19 +487,14 @@ class BulkPDFGenerator:
         if self.settings.school_configured:
             school_text = f"{self.settings.school_name}  |  {self.settings.school_year}"
         else:
-            school_text = "Click to set school details"
-        self.header_school = tk.Label(info_area,
-            text=school_text,
-            font=font(10, 'bold'),
-            fg=C['accent'],
-            bg=C['bg_surface'],
-            cursor="hand2",
-        )
+            school_text = "Add your school"
+        # A link the keyboard can reach: Tab to it, then Return or Space.
+        self.header_school = LinkLabel(info_area, school_text, self.prompt_school_setup,
+                                       bg=C['bg_surface'])
         self.header_school.pack(anchor=tk.E)
-        self.header_school.bind("<Button-1>", lambda e: self.prompt_school_setup())
 
         self.header_status = tk.Label(info_area,
-            text="No template loaded",
+            text="No form analysed yet",
             font=font(10),
             fg=C['text_secondary'],
             bg=C['bg_surface'],
@@ -507,17 +518,15 @@ class BulkPDFGenerator:
             self._update_banner, text="", font=font(10, 'bold'),
             fg=C['accent'], bg=C['bg_surface'],
         )
-        self._update_banner_lbl.pack(side=tk.LEFT, padx=(16, 8), pady=6)
+        self._update_banner_lbl.pack(side=tk.LEFT, padx=(16, 8), pady=8)
         ttk.Button(
             self._update_banner, text="Download", bootstyle='success',
             width=12, command=self._open_update_url,
-        ).pack(side=tk.LEFT, padx=4, pady=6)
-        _dismiss = tk.Label(
-            self._update_banner, text="✕", font=font(11),
-            fg=C['text_secondary'], bg=C['bg_surface'], cursor="hand2",
-        )
-        _dismiss.pack(side=tk.RIGHT, padx=12)
-        _dismiss.bind("<Button-1>", lambda e: self._update_banner.pack_forget())
+        ).pack(side=tk.LEFT, padx=4, pady=8)
+        self._update_dismiss = LinkLabel(
+            self._update_banner, "Not now", self._update_banner.pack_forget,
+            bg=C['bg_surface'])
+        self._update_dismiss.pack(side=tk.RIGHT, padx=SPACE_MD)
 
         # ── Close-while-generating strip (hidden until the window is closed
         # mid-batch). Above the tabs so it shows whichever tab is open. ──
@@ -528,11 +537,40 @@ class BulkPDFGenerator:
         self._close_keep_btn = ttk.Button(
             self._close_confirm, text="Keep going", bootstyle='outline-primary',
             command=self.keep_going)
-        self._close_keep_btn.pack(side=tk.RIGHT, padx=(4, 16), pady=6)
+        self._close_keep_btn.pack(side=tk.RIGHT, padx=(4, 16), pady=8)
         self._close_stop_btn = ttk.Button(
             self._close_confirm, text="Stop and close", bootstyle='outline-danger',
             command=self.stop_and_close)
-        self._close_stop_btn.pack(side=tk.RIGHT, padx=4, pady=6)
+        self._close_stop_btn.pack(side=tk.RIGHT, padx=4, pady=8)
+
+        # ── Status Bar ──
+        # Packed before the content, so when the window is short it is the
+        # scrolling content that gives way and never this line. Its height
+        # follows the text: a fixed 32px clipped it at 150% text size.
+        status_frame = tk.Frame(main_frame, bg=C['bg_surface'])
+        status_frame.pack(fill=tk.X, side=tk.BOTTOM)
+        tk.Frame(main_frame, bg=C['border_subtle'], height=1).pack(fill=tk.X, side=tk.BOTTOM)
+
+        self.status_template = tk.Label(status_frame,
+            text="No form analysed yet",
+            font=font(FONT_SIZE_SMALL),
+            fg=C['text_tertiary'],
+            bg=C['bg_surface'],
+            anchor=tk.E,
+        )
+        self.status_template.pack(side=tk.RIGHT, padx=SPACE_MD, pady=SPACE_SM)
+
+        # Takes the room that is left and shortens with "..." if it must:
+        # the whole sentence is also in the strip of the tab it belongs to.
+        self.status_label = tk.Label(status_frame,
+            text="Ready",
+            font=font(FONT_SIZE_SMALL),
+            fg=C['text_secondary'],
+            bg=C['bg_surface'],
+            anchor=tk.W,
+            width=1,
+        )
+        self.status_label.pack(side=tk.LEFT, padx=SPACE_MD, pady=SPACE_SM, fill=tk.X, expand=True)
 
         # ── Content area ──
         content_frame = ttk.Frame(main_frame, padding=str(SPACING['page_padding']))
@@ -545,7 +583,7 @@ class BulkPDFGenerator:
 
         # Tab 0 uses a plain frame (Text widget has its own scrollbar)
         self.tab0_frame = ttk.Frame(self.notebook)
-        self.notebook.add(self.tab0_frame, text="  Getting Started  ")
+        self.notebook.add(self.tab0_frame, text="  Home  ")
 
         # Tabs 1-3 use ScrollableFrame, each in a page with an action bar
         # pinned to the bottom, so the status strip and Save Template /
@@ -554,7 +592,7 @@ class BulkPDFGenerator:
         self.tab2_page, self.tab2_container, self.tab2_actions = self._make_page_with_action_bar()
         self.tab3_page, self.tab3_container, self.tab3_actions = self._make_page_with_action_bar()
 
-        self.notebook.add(self.tab1_page, text="  1  Analyze Template  ")
+        self.notebook.add(self.tab1_page, text="  1  Analyse Form  ")
         self.notebook.add(self.tab2_page, text="  2  Map Fields  ")
         self.notebook.add(self.tab3_page, text="  3  Generate PDFs  ")
 
@@ -567,34 +605,12 @@ class BulkPDFGenerator:
         # Shorthand for actual UI frames
         self.tab1 = self.tab1_container.scrollable_frame
         self.tab2 = self.tab2_container.scrollable_frame
+        # The Map tab is one list: it takes the whole height of the tab.
+        self.tab2_container.fill_height()
         self.tab3 = self.tab3_container.scrollable_frame
 
-        # ── Status Bar ──
-        tk.Frame(main_frame, bg=C['border_subtle'], height=1).pack(fill=tk.X, side=tk.BOTTOM)
-        status_frame = tk.Frame(main_frame, bg=C['bg_surface'], height=32)
-        status_frame.pack(fill=tk.X, side=tk.BOTTOM)
-        status_frame.pack_propagate(False)
-
-        self.status_label = tk.Label(status_frame,
-            text="Ready",
-            font=font(9),
-            fg=C['text_secondary'],
-            bg=C['bg_surface'],
-            anchor=tk.W,
-        )
-        self.status_label.pack(side=tk.LEFT, padx=12)
-
-        self.status_template = tk.Label(status_frame,
-            text="No template loaded",
-            font=font(9),
-            fg=C['text_tertiary'],
-            bg=C['bg_surface'],
-            anchor=tk.E,
-        )
-        self.status_template.pack(side=tk.RIGHT, padx=12)
-
         # Setup each tab
-        self.setup_tab0_getting_started()
+        self.setup_tab0_home()
         self.setup_tab1_analyze()
         self.setup_tab2_mapping()
         self.setup_tab3_generate()
@@ -602,6 +618,101 @@ class BulkPDFGenerator:
 
         # Tab 2 starts disabled; enabled once a PDF template is analyzed
         self.notebook.tab(2, state='disabled')
+
+        self._install_keyboard()
+
+    # ========== KEYBOARD ==========
+
+    def _install_keyboard(self):
+        """Wire the app-wide keyboard behaviour (widgets.install_keyboard) and
+        the shortcuts in widgets.shortcut_table to their shortcut_* methods."""
+        install_keyboard(self.root)
+        for shortcut in shortcut_table():
+            handler = getattr(self, f'shortcut_{shortcut.action}')
+            for sequence in shortcut.sequences:
+                try:
+                    self.root.bind_all(sequence, lambda e, h=handler: self._run_shortcut(h))
+                except tk.TclError:
+                    pass   # a key name this Tk does not know
+        self.root.bind('<Escape>', self._escape_pressed, add='+')
+        # A click on a tab selects it; the focus ring is for the keyboard, so
+        # after a click the focus moves on to the page that was opened.
+        self.notebook.bind('<ButtonRelease-1>', self._tab_clicked, add='+')
+        try:
+            ttk.Notebook.enable_traversal(self.notebook)   # Ctrl+Tab between tabs
+        except tk.TclError:
+            pass
+
+    def _escape_pressed(self, _event=None):
+        """Escape answers an inline question with the choice that changes nothing.
+
+        "Keep going" for the close question, "Go back" for "Generate anyway?".
+        A dialog has its own Escape; this is only the main window's.
+        """
+        confirm = getattr(self, '_close_confirm', None)
+        if confirm is not None and confirm.winfo_ismapped():
+            if str(self._close_keep_btn.cget('state')) != tk.DISABLED:
+                self.keep_going()
+            return 'break'
+        for name in ('status_strip_tab3', 'status_strip_analyse', 'status_strip_map',
+                     'status_strip_home'):
+            strip = getattr(self, name, None)
+            if strip is not None and strip.winfo_ismapped() and strip.dismiss():
+                return 'break'
+        return None
+
+    def _tab_clicked(self, _event=None):
+        try:
+            page = self.notebook.nametowidget(self.notebook.select())
+            if self.root.focus_get() is self.notebook:
+                page.focus_set()
+        except (tk.TclError, KeyError):
+            pass
+
+    def _run_shortcut(self, handler):
+        """Run a shortcut unless a dialog is open: its window has the keyboard."""
+        try:
+            if self.root.grab_current() is not None:
+                return None
+        except (tk.TclError, KeyError):
+            return None
+        handler()
+        return 'break'
+
+    def shortcut_open_form(self):
+        """Ctrl/Cmd+O: choose the PDF form, from whichever tab is open."""
+        if self.notebook.select() == str(self.tab1_page):
+            self.select_pdf_tab1()
+        else:
+            self.select_pdf_tab3()
+
+    def shortcut_load_data(self):
+        """Ctrl/Cmd+L: load the spreadsheet on the Generate tab.
+
+        With no spreadsheet chosen yet, the file chooser opens first.
+        """
+        if self._generating or self._loading:
+            return
+        if not self.excel_file_path.get().strip():
+            self.select_excel_tab3()
+            if not self.excel_file_path.get().strip():
+                return   # the chooser was cancelled
+        self.notebook.select(self.tab3_page)
+        self.load_pressed_tab3()
+
+    def shortcut_generate(self):
+        """Ctrl/Cmd+G or Ctrl/Cmd+Return: the Generate button, wherever you are."""
+        self.notebook.select(self.tab3_page)
+        if self._generating or self._loading:
+            return
+        if self.df is None:
+            self._set_strip_tab3(
+                'warning', "There is nothing to create yet. Choose your PDF form and "
+                           "spreadsheet, then press Load & Preview Data.")
+            self.load_btn_tab3.focus_set()
+            return
+        self.generate_btn_tab3.focus_set()
+        self.start_generation_tab3()
 
     # ========== UI HELPERS ==========
 
@@ -635,17 +746,20 @@ class BulkPDFGenerator:
             fg=C['text_primary'],
             bg=C['bg_base'],
             anchor=tk.W,
-        ).pack(anchor=tk.W, pady=(0, 6))
+        ).pack(anchor=tk.W, pady=(0, 8))
 
         # Optional subtitle
         if subtitle:
-            tk.Label(wrapper,
+            # width=1 and fill: a long line wraps and never widens the page.
+            wrap_to_width(tk.Label(wrapper,
                 text=subtitle,
                 font=font(10),
                 fg=C['text_secondary'],
                 bg=C['bg_base'],
                 anchor=tk.W,
-            ).pack(anchor=tk.W, pady=(0, 6))
+                justify=tk.LEFT,
+                width=1,
+            )).pack(fill=tk.X, pady=(0, 8))
 
         # Border frame (simulates 1px border via bg color + padding)
         border_frame = tk.Frame(wrapper, bg=C['border_subtle'], padx=1, pady=1)
@@ -658,19 +772,417 @@ class BulkPDFGenerator:
 
         return inner
 
-    # ========== TAB 0: GETTING STARTED ==========
+    # ========== TAB 0: HOME ==========
 
-    def setup_tab0_getting_started(self):
-        """Build the Getting Started tab with rendered markdown content."""
+    def setup_tab0_home(self):
+        """The Home tab: three numbered steps, a sample to try, and the help.
+
+        Everything here drives the same variables and methods as the tabs, so
+        a teacher who never leaves Home and one who uses the tabs end up in
+        the same place. "How it works" swaps this view for the help text
+        inside the same tab: a sixth tab does not fit at 150% text size.
+        """
         C = COLORS
+        self.home_view = ScrollableFrame(self.tab0_frame)
+        self.home_view.pack(fill=tk.BOTH, expand=True)
+        self.help_view = None            # built the first time it is opened
+        self._home_note = ('info', '')   # what the line under the sample button says
+        self._home_last = {}             # what last time's files offer: kind -> (path, found)
 
-        # Text widget + scrollbar
-        text_frame = ttk.Frame(self.tab0_frame)
+        page = tk.Frame(self.home_view.scrollable_frame, bg=C['bg_base'],
+                        padx=SPACE_XL, pady=SPACE_MD)
+        page.pack(fill=tk.BOTH, expand=True)
+
+        # The app's name and its one-sentence purpose are in the header above
+        # every tab; this line says what to do here.
+        wrap_to_width(tk.Label(
+            page, text="Three steps to a filled-in PDF for every student",
+            font=font(FONT_SIZE_TITLE, 'bold'), fg=C['text_primary'],
+            bg=C['bg_base'], anchor=tk.W, justify=tk.LEFT,
+            width=1)).pack(fill=tk.X, pady=(0, SPACE_XS))   # width=1: wrap, never widen the page
+
+        # First run only: the school's name, asked here and not in a window.
+        self.home_school_card = None
+        self._home_school_slot = tk.Frame(page, bg=C['bg_base'])
+        self._home_school_slot.pack(fill=tk.X)
+        if not self.settings.school_prompt_shown and not self.settings.school_configured:
+            self._build_school_card(self._home_school_slot)
+
+        self.home_steps = {}
+        self._home_step(page, 'form', 1, "Choose your PDF form",
+                        "It must be a PDF with boxes you can type into.",
+                        "Browse...", self.home_choose_form)
+        self._home_step(page, 'data', 2, "Choose your spreadsheet",
+                        "An Excel or CSV file: one row for each student, a heading "
+                        "on each column.",
+                        "Browse...", self.home_choose_data)
+        self._home_step(page, 'go', 3, "Check and create the PDFs",
+                        "Every row is checked first, and nothing is made until you say so.",
+                        "Check and create the PDFs", self.home_continue)
+
+        # ── Sample, help and keyboard shortcuts ──
+        sample_row = tk.Frame(page, bg=C['bg_base'])
+        sample_row.pack(fill=tk.X, pady=(SPACE_XS, 0))
+        self.home_sample_btn = ttk.Button(
+            sample_row, text="Try it with a sample form", bootstyle='outline-primary',
+            command=self.home_try_sample)
+        self.home_sample_btn.pack(side=tk.LEFT)
+        self.home_help_link = LinkLabel(sample_row, "How it works", self.show_help,
+                                        bg=C['bg_base'], size=FONT_SIZE_BODY)
+        self.home_help_link.pack(side=tk.RIGHT)
+        self.home_sample_label = wrap_to_width(tk.Label(
+            sample_row, text="Makes a practice form and five invented students.",
+            font=font(FONT_SIZE_SMALL), fg=C['text_secondary'], bg=C['bg_base'],
+            anchor=tk.W, justify=tk.LEFT, width=1))
+        self.home_sample_label.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SPACE_MD)
+
+        self.status_strip_home = StatusStrip(page)   # packed when there is something to say
+
+        self.home_shortcuts_label = wrap_to_width(tk.Label(
+            page, text=shortcut_words(), font=font(FONT_SIZE_SMALL),
+            fg=C['text_secondary'], bg=C['bg_base'], anchor=tk.W, justify=tk.LEFT,
+            width=1))
+        self.home_shortcuts_label.pack(fill=tk.X, pady=(SPACE_SM, 0))
+
+        self._read_last_time()
+        for var in (self.pdf_template_path, self.excel_file_path, self.output_dir_path):
+            var.trace_add('write', lambda *_: self._refresh_home())
+        self._refresh_home()
+
+    def _home_step(self, parent, key, number, heading, help_text, button_text, command):
+        """One numbered step card: heading, a line of help, its state, a button."""
+        C = COLORS
+        edge = tk.Frame(parent, bg=C['border_subtle'], padx=1, pady=1)
+        edge.pack(fill=tk.X, pady=(0, SPACE_SM))
+        card = tk.Frame(edge, bg=C['bg_surface'], padx=SPACE_LG, pady=SPACE_SM)
+        card.pack(fill=tk.X)
+        tk.Label(card, text=str(number), font=font(FONT_SIZE_DISPLAY, 'bold'),
+                 fg=C['accent'], bg=C['bg_surface']).pack(side=tk.LEFT, padx=(0, SPACE_LG))
+        button = ttk.Button(card, text=button_text, bootstyle='outline-primary',
+                            command=command)
+        button.pack(side=tk.RIGHT, padx=(SPACE_LG, 0))
+        words = tk.Frame(card, bg=C['bg_surface'])
+        words.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(words, text=heading, font=font(FONT_SIZE_HEADING, 'bold'),
+                 fg=C['text_primary'], bg=C['bg_surface'], anchor=tk.W).pack(fill=tk.X)
+        # One line: the step's state in bold, then its help while it is still to do.
+        line = tk.Frame(words, bg=C['bg_surface'])
+        line.pack(fill=tk.X)
+        state = tk.Label(line, text="", font=font(FONT_SIZE_SMALL, 'bold'),
+                         fg=C['text_primary'], bg=C['bg_surface'], anchor=tk.W)
+        state.pack(side=tk.LEFT)
+        help_label = wrap_to_width(tk.Label(
+            line, text=help_text, font=font(FONT_SIZE_SMALL), fg=C['text_secondary'],
+            bg=C['bg_surface'], anchor=tk.W, justify=tk.LEFT, width=1))
+        help_label.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(SPACE_XS, 0))
+        # "Use last time's form: <name>", or a line saying it was not found.
+        last_link = LinkLabel(words, "", lambda k=key: self.home_use_last(k),
+                              bg=C['bg_surface'], anchor=tk.W)
+        last_note = wrap_to_width(tk.Label(
+            words, text="", font=font(FONT_SIZE_SMALL), fg=C['text_secondary'],
+            bg=C['bg_surface'], anchor=tk.W, justify=tk.LEFT, width=1))
+        self.home_steps[key] = {'button': button, 'state': state,
+                                'help': help_label, 'help_text': help_text,
+                                'last_link': last_link, 'last_note': last_note}
+
+    # ── First-run school card ──
+
+    def _build_school_card(self, parent):
+        """School name and year, asked inline on first run. Never a window."""
+        C = COLORS
+        edge = tk.Frame(parent, bg=C['border_subtle'], padx=1, pady=1)
+        edge.pack(fill=tk.X, pady=(0, SPACE_SM))
+        card = tk.Frame(edge, bg=C['info_bg'], padx=SPACE_LG, pady=SPACE_XS)
+        card.pack(fill=tk.X)
+        self.home_school_card = edge
+
+        self.home_school_problem = tk.Label(
+            card, text="Your school (optional). Used in the names of the PDF files.",
+            font=font(FONT_SIZE_SMALL, 'bold'), fg=C['text_primary'], bg=C['info_bg'],
+            anchor=tk.W, justify=tk.LEFT, width=1)
+        wrap_to_width(self.home_school_problem).pack(fill=tk.X, pady=(0, SPACE_XS))
+
+        row = tk.Frame(card, bg=C['info_bg'])
+        row.pack(fill=tk.X)
+        self.home_school_name = tk.StringVar(value=self.settings.school_name)
+        self.home_school_year = tk.StringVar(
+            value=self.settings.school_year or str(datetime.now().year))
+        tk.Label(row, text="School name", font=font(FONT_SIZE_SMALL),
+                 fg=C['text_primary'], bg=C['info_bg']).pack(side=tk.LEFT)
+        self.home_school_name_entry = ttk.Entry(
+            row, textvariable=self.home_school_name, width=12)
+        self.home_school_name_entry.pack(side=tk.LEFT, padx=(SPACE_SM, SPACE_LG),
+                                         fill=tk.X, expand=True)
+        tk.Label(row, text="Year", font=font(FONT_SIZE_SMALL),
+                 fg=C['text_primary'], bg=C['info_bg']).pack(side=tk.LEFT)
+        self.home_school_year_entry = ttk.Entry(
+            row, textvariable=self.home_school_year, width=6)
+        self.home_school_year_entry.pack(side=tk.LEFT, padx=(SPACE_SM, SPACE_LG))
+        self.home_school_later_btn = ttk.Button(
+            row, text="Not now", bootstyle='outline-primary', command=self.school_card_later)
+        self.home_school_later_btn.pack(side=tk.LEFT, padx=(0, SPACE_SM))
+        self.home_school_save_btn = ttk.Button(
+            row, text="Save", bootstyle='outline-primary', command=self.school_card_save)
+        self.home_school_save_btn.pack(side=tk.LEFT)
+        for entry in (self.home_school_name_entry, self.home_school_year_entry):
+            entry.bind('<Return>', lambda e: self.school_card_save() or 'break')
+            entry.bind('<KP_Enter>', lambda e: self.school_card_save() or 'break')
+            entry.bind('<Escape>', lambda e: self.school_card_later() or 'break')
+        for button in (self.home_school_later_btn, self.home_school_save_btn):
+            button.bind('<Escape>', lambda e: self.school_card_later() or 'break')
+
+    def _school_card_done(self):
+        """The card has been answered: never show it again, and put it away."""
+        self.settings.school_prompt_shown = True
+        saved = self._save_settings_quietly()
+        if self.home_school_card is not None:
+            self.home_school_card.destroy()
+            self.home_school_card = None
+            self._home_school_slot.configure(height=1)   # an empty frame keeps its old height
+        return saved
+
+    def school_card_save(self):
+        """Save on the first-run card."""
+        name = self.home_school_name.get().strip()
+        year = self.home_school_year.get().strip()
+        if not name:
+            # Say what to fix in the card's own line, in the error colour.
+            self.home_school_problem.config(
+                text="Enter your school's name, then press Save. Or press Not now.",
+                fg=COLORS['error'])
+            self.home_school_name_entry.focus_set()
+            return
+        self.settings.school_name = name
+        self.settings.school_year = year or str(datetime.now().year)
+        saved = self._school_card_done()
+        self.header_school.config(
+            text=f"{self.settings.school_name}  |  {self.settings.school_year}")
+        if saved:
+            self.update_status(
+                f"School set: {self.settings.school_name} ({self.settings.school_year})",
+                'success')
+        else:
+            self.update_status(
+                "School set for this session only (settings could not be saved)", 'warning')
+        self._focus_home()
+
+    def school_card_later(self):
+        """Not now on the first-run card: the safe choice, also on Escape."""
+        self._school_card_done()
+        self.update_status("You can add your school at any time from the top right corner.")
+        self._focus_home()
+
+    def _initial_focus(self):
+        """Where the keyboard is when the window opens."""
+        try:
+            if getattr(self, 'home_school_card', None) is not None:
+                self.home_school_name_entry.focus_set()
+            elif getattr(self, 'home_steps', None):
+                self._focus_home()
+        except tk.TclError:
+            pass   # the window has already gone
+
+    def _focus_home(self):
+        """Put the keyboard on the step that comes next."""
+        for key in ('form', 'data', 'go'):
+            button = self.home_steps[key]['button']
+            if str(button.cget('style')).startswith('primary') or key == 'go':
+                button.focus_set()
+                return
+
+    def _save_settings_quietly(self) -> bool:
+        """Write settings.json if this session may. Never raises, never asks."""
+        if self.settings.save_blocked:
+            return False
+        try:
+            return bool(self.settings.save_to_file(self.settings_file))
+        except OSError:
+            return False
+
+    # ── Last time's files ──
+
+    _LAST_FIELDS = {'form': 'last_pdf_path', 'data': 'last_data_path', 'go': 'last_output_dir'}
+    _LAST_WORDS = {'form': 'form', 'data': 'spreadsheet', 'go': 'output folder'}
+
+    def _read_last_time(self):
+        """Note which of last time's files are still there. Nothing is filled in:
+        a file that has gone is said to be not found, in words."""
+        for key, field in self._LAST_FIELDS.items():
+            path = getattr(self.settings, field, '') or ''
+            if not path:
+                continue
+            exists = os.path.isdir(path) if key == 'go' else os.path.isfile(path)
+            self._home_last[key] = (path, exists)
+
+    def _remember_paths(self, output_dir=None):
+        """Keep the form, spreadsheet and output folder for next time.
+
+        Paths only, in settings.json; nothing is written when this session
+        may not save, and nothing here is logged.
+        """
+        settings = getattr(self, 'settings', None)
+        if settings is None or not getattr(self, 'settings_file', None):
+            return   # no settings (tests)
+        changed = False
+        for field, value in (('last_pdf_path', self.pdf_template_path.get()),
+                             ('last_data_path', self.excel_file_path.get()),
+                             ('last_output_dir', output_dir)):
+            if value and getattr(self.settings, field, '') != value:
+                setattr(self.settings, field, value)
+                changed = True
+        if changed:
+            self._save_settings_quietly()
+
+    def home_use_last(self, key):
+        """The "Use last time's ..." link on a step."""
+        path, found = self._home_last.get(key, ('', False))
+        if not found:
+            return
+        still_there = os.path.isdir(path) if key == 'go' else os.path.isfile(path)
+        if not still_there:
+            self._home_last[key] = (path, False)
+            self._refresh_home()
+            return
+        {'form': self.pdf_template_path, 'data': self.excel_file_path,
+         'go': self.output_dir_path}[key].set(path)
+        self._focus_home()
+
+    # ── Home actions ──
+
+    def home_choose_form(self):
+        """Step 1: the same file chooser as the Generate tab's Browse."""
+        self.select_pdf_tab3()
+        self._focus_home()
+
+    def home_choose_data(self):
+        """Step 2."""
+        self.select_excel_tab3()
+        self._focus_home()
+
+    def _home_ready(self):
+        return bool(self.pdf_template_path.get().strip()), bool(self.excel_file_path.get().strip())
+
+    def home_continue(self):
+        """Step 3: open the Generate tab with both files filled in and loaded."""
+        has_form, has_data = self._home_ready()
+        if not (has_form and has_data):
+            return
+        self.notebook.select(self.tab3_page)
+        key = (self.pdf_template_path.get(), self.excel_file_path.get())
+        if self.df is not None and getattr(self, '_loaded_key', None) == key:
+            self.generate_btn_tab3.focus_set()   # already loaded (the sample): nothing to read
+            return
+        self.load_btn_tab3.focus_set()
+        self.load_pressed_tab3()
+
+    def home_try_sample(self):
+        """Make the practice form and its invented students, and load them.
+
+        Main thread: sample_files draws the PDF with PyMuPDF.
+        """
+        if self._generating or self._loading:
+            self._say_home('warning', "The app is busy. Try the sample when it has finished.")
+            return
+        try:
+            pdf_path, data_path = sample_files.create_sample(
+                os.path.join(self._data_dir, 'Sample'))
+        except Exception as e:
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Sample files not created: %s", crash_summary)
+            self._say_home('error', "The sample files could not be made. Check that your "
+                                    "Documents folder can be written to, then try again.")
+            return
+        self.pdf_template_path.set(pdf_path)
+        self.excel_file_path.set(data_path)
+        self.load_data_tab3()
+        if self.df is None or getattr(self, '_loaded_key', None) != (pdf_path, data_path):
+            self._say_home('warning', "The sample files were made but could not be loaded. "
+                                      "The Generate PDFs tab says why.")
+            return
+        self._say_home(
+            'info', f"The sample form and its {len(self.df)} students are loaded. They are "
+                    "invented, not real people. Press Check and create the PDFs to carry on.")
+        self.home_steps['go']['button'].focus_set()
+
+    def _say_home(self, kind, text):
+        """One line under the sample button."""
+        self._home_note = (kind, text)
+        self._notices = dict(self._notices, home=(kind, text))
+        strip = self.status_strip_home
+        strip.show(kind, text)
+        if not strip.winfo_manager():
+            strip.pack(fill=tk.X, pady=(SPACE_SM, 0), before=self.home_shortcuts_label)
+
+    def _refresh_home(self):
+        """Bring the step cards up to date with the chosen files."""
+        if not getattr(self, 'home_steps', None):
+            return
+        has_form, has_data = self._home_ready()
+        chosen = {'form': self.pdf_template_path.get().strip(),
+                  'data': self.excel_file_path.get().strip()}
+        for key in ('form', 'data'):
+            name = os.path.basename(chosen[key])
+            parts = self.home_steps[key]
+            parts['state'].config(
+                text=f"Chosen: {elide(name, 48)}" if name else "Not chosen yet.")
+            parts['help'].config(text="" if name else parts['help_text'])
+        # The state is a few bold words; the reason beside it can wrap.
+        parts = self.home_steps['go']
+        if has_form and has_data:
+            state, reason = "Ready.", parts['help_text']
+        elif has_form:
+            state, reason = "Not ready yet.", "Choose your spreadsheet first."
+        elif has_data:
+            state, reason = "Not ready yet.", "Choose your PDF form first."
+        else:
+            state, reason = ("Not ready yet.",
+                             "Choose your PDF form and your spreadsheet first.")
+        parts['state'].config(text=state)
+        parts['help'].config(text=reason)
+
+        # One filled button at any moment: the step that comes next.
+        next_key = 'go' if has_form and has_data else ('data' if has_form else 'form')
+        for key, parts in self.home_steps.items():
+            parts['button'].configure(
+                bootstyle='primary' if key == next_key else 'outline-primary')
+        self.home_steps['go']['button'].configure(
+            state=tk.NORMAL if has_form and has_data else tk.DISABLED)
+
+        # Last time's files: offered until that step has a file of its own.
+        current = dict(chosen, go=self.output_dir_path.get().strip())
+        for key, parts in self.home_steps.items():
+            parts['last_link'].pack_forget()
+            parts['last_note'].pack_forget()
+            path, found = self._home_last.get(key, ('', False))
+            if not path or current[key]:
+                continue
+            name = elide(os.path.basename(path.rstrip('/\\')) or path)
+            what = self._LAST_WORDS[key]
+            if found:
+                parts['last_link'].config(text=f"Use last time's {what}: {name}")
+                parts['last_link'].pack(anchor=tk.W)
+            else:
+                parts['last_note'].config(text=f"Last time's {what}, {name}, was not found.")
+                parts['last_note'].pack(fill=tk.X)
+
+    # ── How it works ──
+
+    def _build_help_view(self):
+        """The help text, inside the Home tab. Built the first time it is opened."""
+        C = COLORS
+        view = ttk.Frame(self.tab0_frame)
+        bar = tk.Frame(view, bg=C['bg_base'], padx=SPACE_XL, pady=SPACE_SM)
+        bar.pack(side=tk.TOP, fill=tk.X)
+        self.help_back_btn = ttk.Button(bar, text="Back to Home", bootstyle='outline-primary',
+                                        command=self.show_home)
+        self.help_back_btn.pack(side=tk.LEFT)
+        tk.Label(bar, text="Escape also goes back.", font=font(FONT_SIZE_SMALL),
+                 fg=C['text_secondary'], bg=C['bg_base']).pack(side=tk.LEFT, padx=SPACE_MD)
+
+        text_frame = ttk.Frame(view)
         text_frame.pack(fill=tk.BOTH, expand=True)
-
         scrollbar = ttk.Scrollbar(text_frame, orient=tk.VERTICAL)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
         text_widget = tk.Text(
             text_frame,
             wrap=tk.WORD,
@@ -680,27 +1192,47 @@ class BulkPDFGenerator:
             selectbackground=C['accent_subtle'],
             selectforeground=C['text_primary'],
             borderwidth=0,
-            highlightthickness=0,
-            padx=20,
-            pady=15,
+            # The keyboard's focus ring: the text takes the arrow keys.
+            highlightthickness=FOCUS_RING_WIDTH,
+            highlightbackground=C['bg_base'],
+            highlightcolor=C['border_focus'],
+            padx=SPACE_XL,
+            pady=SPACE_MD,
+            height=4,
             yscrollcommand=scrollbar.set,
             cursor='arrow',
         )
         text_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=text_widget.yview)
+        self.help_text = text_widget
 
-        # Load and render the markdown file
         md_path = get_resource_path('getting_started.md')
         try:
             load_and_render(text_widget, md_path)
-        except FileNotFoundError:
-            text_widget.insert(tk.END, "Getting Started content not found.\n\n"
-                               "Expected file: getting_started.md\n"
-                               "Place it in the same folder as the application.")
+        except (FileNotFoundError, PermissionError, UnicodeDecodeError, OSError):
+            text_widget.insert(tk.END, "The help text could not be opened. The three "
+                                       "steps on the Home tab are all you need to start.")
             text_widget.config(state=tk.DISABLED)
-        except (PermissionError, UnicodeDecodeError, OSError) as e:
-            text_widget.insert(tk.END, f"Could not load Getting Started content:\n{e}")
-            text_widget.config(state=tk.DISABLED)
+        # The text takes the arrow keys and Page Up/Down; Escape goes back.
+        for widget in (text_widget, self.help_back_btn):
+            widget.bind('<Escape>', lambda e: self.show_home() or 'break')
+        return view
+
+    def show_help(self):
+        """Home's "How it works" link."""
+        if self.help_view is None:
+            self.help_view = self._build_help_view()
+        self.home_view.pack_forget()
+        self.help_view.pack(fill=tk.BOTH, expand=True)
+        self.notebook.select(self.tab0_frame)
+        self.help_text.focus_set()
+
+    def show_home(self):
+        """Back from the help to the three steps."""
+        if self.help_view is not None:
+            self.help_view.pack_forget()
+        self.home_view.pack(fill=tk.BOTH, expand=True)
+        self.home_help_link.focus_set()
 
     def setup_tab_about(self):
         """Build the About tab with developer info and project links."""
@@ -715,7 +1247,7 @@ class BulkPDFGenerator:
         # Centred card
         card_border = tk.Frame(outer, bg=C['border_subtle'], padx=1, pady=1)
         card_border.grid(row=0, column=0)  # centres in the expanded cell
-        card = tk.Frame(card_border, bg=C['bg_surface'], padx=48, pady=40)
+        card = tk.Frame(card_border, bg=C['bg_surface'], padx=32, pady=32)
         card.pack()
 
         # App icon + title
@@ -723,22 +1255,24 @@ class BulkPDFGenerator:
             tk.Label(card, image=self._icon_refs['about'],
                      bg=C['bg_surface']).pack(pady=(0, 8))
         else:
-            tk.Label(card, text="\u25c6", font=font(36), fg=C['accent'],
+            tk.Label(card, text="\u25c6", font=font(22), fg=C['accent'],
                      bg=C['bg_surface']).pack(pady=(0, 4))
         tk.Label(card, text="Bulk PDF Generator", font=font(22, 'bold'),
                  fg=C['text_primary'], bg=C['bg_surface']).pack()
-        tk.Label(card, text="Generate filled PDFs from spreadsheet data",
+        tk.Label(card, text="Fills in a PDF form for every row of your spreadsheet",
                  font=font(11), fg=C['text_secondary'],
-                 bg=C['bg_surface']).pack(pady=(2, 20))
+                 bg=C['bg_surface']).pack(pady=(4, 24))
 
         # Divider
-        tk.Frame(card, bg=C['border_subtle'], height=1).pack(fill=tk.X, pady=(0, 20))
+        tk.Frame(card, bg=C['border_subtle'], height=1).pack(fill=tk.X, pady=(0, 24))
 
         # Mission statement
         mission = (
-            "Designed to take the pain out of complicated, repetitive\n"
-            "PDF form-filling tasks in schools \u2014 turning hours of manual\n"
-            "data entry into a single click, so staff can focus on the\n"
+            # One string with no line breaks of its own: it wraps to the card
+            # at any text size.
+            "Designed to take the pain out of complicated, repetitive "
+            "PDF form-filling tasks in schools \u2014 turning hours of manual "
+            "data entry into a single click, so staff can focus on the "
             "work that actually matters."
         )
         tk.Label(card, text=mission, font=font(11), fg=C['text_primary'],
@@ -748,27 +1282,25 @@ class BulkPDFGenerator:
         # Developer info
         tk.Label(card, text="Developed by", font=font(10),
                  fg=C['text_tertiary'], bg=C['bg_surface']).pack()
-        tk.Label(card, text="Dave Armstrong", font=font(14, 'bold'),
-                 fg=C['text_primary'], bg=C['bg_surface']).pack(pady=(2, 2))
+        tk.Label(card, text="Dave Armstrong", font=font(13, 'bold'),
+                 fg=C['text_primary'], bg=C['bg_surface']).pack(pady=(4, 4))
         tk.Label(card, text="A Principal-developed app for educators and school leaders",
                  font=font(10), fg=C['text_secondary'],
                  bg=C['bg_surface']).pack(pady=(0, 16))
 
         # Email link
-        email_label = tk.Label(card, text="Dave.Armstrong@education.vic.gov.au",
-                               font=font(11, 'underline'), fg=C['info'],
-                               bg=C['bg_surface'], cursor='hand2')
-        email_label.pack(pady=(0, 6))
-        email_label.bind('<Button-1>',
-                         lambda e: webbrowser.open('mailto:Dave.Armstrong@education.vic.gov.au'))
+        email_label = LinkLabel(
+            card, "Dave.Armstrong@education.vic.gov.au",
+            lambda: webbrowser.open('mailto:Dave.Armstrong@education.vic.gov.au'),
+            bg=C['bg_surface'], size=FONT_SIZE_BODY)
+        email_label.pack(pady=(0, 8))
 
         # GitHub link
-        github_label = tk.Label(card, text="github.com/mrdavearms/bulk-pdf-extractor-and-generator",
-                                font=font(11, 'underline'), fg=C['info'],
-                                bg=C['bg_surface'], cursor='hand2')
-        github_label.pack(pady=(0, 20))
-        github_label.bind('<Button-1>',
-                          lambda e: webbrowser.open('https://github.com/mrdavearms/bulk-pdf-extractor-and-generator'))
+        github_label = LinkLabel(
+            card, "github.com/mrdavearms/bulk-pdf-extractor-and-generator",
+            lambda: webbrowser.open('https://github.com/mrdavearms/bulk-pdf-extractor-and-generator'),
+            bg=C['bg_surface'], size=FONT_SIZE_BODY)
+        github_label.pack(pady=(0, 24))
 
         # Divider
         tk.Frame(card, bg=C['border_subtle'], height=1).pack(fill=tk.X, pady=(0, 16))
@@ -778,7 +1310,7 @@ class BulkPDFGenerator:
             "This is a Principal-developed tool shared in good faith.\n"
             "Always review all generated outputs before use."
         )
-        tk.Label(card, text=disclaimer, font=font(9), fg=C['text_tertiary'],
+        tk.Label(card, text=disclaimer, font=font(10), fg=C['text_tertiary'],
                  bg=C['bg_surface'], justify=tk.CENTER).pack(pady=(0, 12))
 
         # Version — commit hash and build date baked in at build time
@@ -802,7 +1334,7 @@ class BulkPDFGenerator:
             fg=C['text_secondary'], bg=C['bg_surface'],
             wraplength=360, justify=tk.CENTER,
         )
-        self._update_status_lbl.pack(pady=(10, 0))
+        self._update_status_lbl.pack(pady=(8, 0))
 
         self._update_download_btn = ttk.Button(
             card, text='Download Update', bootstyle='success', width=20,
@@ -812,9 +1344,9 @@ class BulkPDFGenerator:
 
     def _run_update_check(self, button):
         """Start a background update check. Disables the button while running."""
-        button.config(state='disabled', text='Checking…')
+        button.config(state='disabled', text='Checking...')
         self._update_download_btn.pack_forget()
-        self._update_status_lbl.config(text='Checking for updates…',
+        self._update_status_lbl.config(text='Checking for updates...',
                                        fg=COLORS['text_secondary'])
 
         def _worker():
@@ -848,14 +1380,14 @@ class BulkPDFGenerator:
         elif status == 'up_to_date':
             self._update_download_btn.pack_forget()
             self._update_status_lbl.config(
-                text="✓ You're on the latest version.",
+                text="You're on the latest version.",
                 fg=C['success'],
             )
 
         else:
             self._update_download_btn.pack_forget()
             self._update_status_lbl.config(
-                text="Couldn't check for updates — please check your internet "
+                text="Couldn't check for updates. Check your internet "
                      "connection and try again.",
                 fg=C['warning'],
             )
@@ -966,26 +1498,32 @@ class BulkPDFGenerator:
         container.pack(fill=tk.BOTH, expand=True)
 
         # Section: Load Template
-        load_inner = self.create_section(container, "Load Template")
+        load_inner = self.create_section(container, "Choose the form")
 
         # PDF selection row
         pdf_row = tk.Frame(load_inner, bg=COLORS['bg_surface'])
         pdf_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
-        tk.Label(pdf_row, text="PDF Template:", width=18, anchor=tk.W,
+        tk.Label(pdf_row, text="PDF form:", width=18, anchor=tk.W,
                  font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT)
         # Entries stretch to fill; width is only their minimum. At 40 chars the
         # rows outgrew a 1000px window at 150% scaling and pushed Browse... off.
-        ttk.Entry(pdf_row, textvariable=self.pdf_template_path, width=20).pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.pdf_entry_tab1 = PathEntry(pdf_row, self.pdf_template_path, width=20)
+        self.pdf_entry_tab1.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
         ttk.Button(pdf_row, text="Browse...", command=self.select_pdf_tab1, width=10, bootstyle='outline-primary').pack(side=tk.LEFT)
 
         # Template name row
         name_row = tk.Frame(load_inner, bg=COLORS['bg_surface'])
         name_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
-        name_label = tk.Label(name_row, text="Template Name:", width=18, anchor=tk.W,
+        name_label = tk.Label(name_row, text="Template name:", width=18, anchor=tk.W,
                  font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface'])
         name_label.pack(side=tk.LEFT)
         self.template_name_var = tk.StringVar()
-        ttk.Entry(name_row, textvariable=self.template_name_var, width=20).pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.name_entry_tab1 = ttk.Entry(name_row, textvariable=self.template_name_var, width=20)
+        self.name_entry_tab1.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        # Return in either box does what this card's main button does.
+        for entry in (self.pdf_entry_tab1, self.name_entry_tab1):
+            for sequence in ('<Return>', '<KP_Enter>'):
+                entry.bind(sequence, lambda e: self.analyze_pdf_fields() or 'break')
 
         # Naming options
         naming_row = tk.Frame(load_inner, bg=COLORS['bg_surface'])
@@ -995,13 +1533,13 @@ class BulkPDFGenerator:
                         padx=(name_label.winfo_reqwidth(), 0))
         name_label.bind('<Configure>', lambda e: naming_row.pack_configure(padx=(e.width, 0)))
         self.naming_option_var = tk.StringVar(value="auto")
-        ttk.Radiobutton(naming_row, text="Auto-name from PDF", variable=self.naming_option_var, value="auto", style='Surface.TRadiobutton').pack(side=tk.LEFT, padx=(0, 12))
-        ttk.Radiobutton(naming_row, text="Custom name", variable=self.naming_option_var, value="custom", style='Surface.TRadiobutton').pack(side=tk.LEFT)
+        ttk.Radiobutton(naming_row, text="Name it after the PDF", variable=self.naming_option_var, value="auto", style='Surface.TRadiobutton').pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Radiobutton(naming_row, text="Choose a name", variable=self.naming_option_var, value="custom", style='Surface.TRadiobutton').pack(side=tk.LEFT)
 
         # Recent templates dropdown
         recent_row = tk.Frame(load_inner, bg=COLORS['bg_surface'])
         recent_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
-        tk.Label(recent_row, text="Recent Templates:", width=18, anchor=tk.W,
+        tk.Label(recent_row, text="Saved templates:", width=18, anchor=tk.W,
                  font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT)
         self.recent_templates_var = tk.StringVar()
         self.recent_templates_combo = ttk.Combobox(recent_row, textvariable=self.recent_templates_var, state="readonly", width=17)
@@ -1013,15 +1551,16 @@ class BulkPDFGenerator:
         # Analyze button
         btn_row = tk.Frame(load_inner, bg=COLORS['bg_surface'])
         btn_row.pack(fill=tk.X, pady=(SPACING['element_gap'], 0))
-        ttk.Button(btn_row, text="Analyze Fields", command=self.analyze_pdf_fields, bootstyle='primary').pack()
+        self.analyse_btn = ttk.Button(btn_row, text="Analyse Fields", command=self.analyze_pdf_fields, bootstyle='primary')
+        self.analyse_btn.pack()
 
         # Analysis results section
-        results_inner = self.create_section(container, "Analysis Results", expand=True)
+        results_inner = self.create_section(container, "Fields found on the form", expand=True)
 
         # Stats row
         # Wraps to the card's width: on one line it widened Tab 1 past a
         # 1000px window at 150% scaling.
-        self.stats_label = tk.Label(results_inner, text="No analysis performed yet", width=1,
+        self.stats_label = tk.Label(results_inner, text="No form has been analysed yet.", width=1,
                                     font=font(10), fg=COLORS['text_secondary'], bg=COLORS['bg_surface'])
         self.stats_label.pack(pady=(0, 8), fill=tk.X)
         self.stats_label.bind('<Configure>', lambda e: e.widget.configure(wraplength=e.width)
@@ -1032,13 +1571,13 @@ class BulkPDFGenerator:
         table_frame.pack(fill=tk.BOTH, expand=True)
 
         columns = ('field_name', 'type', 'page', 'length', 'data_type')
-        self.fields_tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=15)
+        self.fields_tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=8)
 
-        self.fields_tree.heading('field_name', text='Field Name')
-        self.fields_tree.heading('type', text='Type')
+        self.fields_tree.heading('field_name', text='Field name')
+        self.fields_tree.heading('type', text='Kind of field')
         self.fields_tree.heading('page', text='Page')
-        self.fields_tree.heading('length', text='Length/Size')
-        self.fields_tree.heading('data_type', text='Data Type')
+        self.fields_tree.heading('length', text='Boxes')
+        self.fields_tree.heading('data_type', text='Filled as')
 
         self.fields_tree.column('field_name', width=220)
         self.fields_tree.column('type', width=110)
@@ -1056,16 +1595,22 @@ class BulkPDFGenerator:
         # Setup treeview tags and hover
         setup_treeview_tags(self.fields_tree)
         bind_treeview_hover(self.fields_tree)
-        self.fields_tree.tag_configure('date_field', foreground=COLORS['warning'])  # Amber for date fields
+        # Date rows carry the 'date_field' tag but are drawn like any other
+        # row: a date is not a warning, and the "Filled as" column says Date.
+        self.fields_empty_note = EmptyNote(
+            table_frame, "The form's fields will be listed here.\n"
+                         "Choose a PDF form above, then press Analyse Fields.")
 
         # Bind selection event for field preview
         self.fields_tree.bind('<<TreeviewSelect>>', self.on_field_selected)
-        # Double-click to edit data type inline
+        # Double-click, or Return on the selected row, to change "Filled as"
         self.fields_tree.bind('<Double-1>', self._on_field_double_click)
+        for sequence in ('<Return>', '<KP_Enter>', '<F2>', '<space>'):
+            self.fields_tree.bind(sequence, self._edit_selected_field_type)
 
         # Visual Preview section (nested inside results card)
         preview_header = tk.Frame(results_inner, bg=COLORS['bg_surface'])
-        preview_header.pack(fill=tk.X, pady=(SPACING['element_gap'], 6))
+        preview_header.pack(fill=tk.X, pady=(SPACING['element_gap'], SPACE_SM))
 
         tk.Label(preview_header, text="Field Preview",
                  font=font(11, 'bold'), fg=COLORS['text_primary'],
@@ -1078,18 +1623,21 @@ class BulkPDFGenerator:
         self._preview_raw_img = None  # Store unscaled PIL image for zoom
 
         ttk.Button(zoom_frame, text="\u2212", width=3, bootstyle='outline-primary',
-                   command=lambda: self._zoom_preview(-0.25)).pack(side=tk.LEFT, padx=2)
+                   command=lambda: self._zoom_preview(-0.25)).pack(side=tk.LEFT, padx=4)
         self.zoom_label = tk.Label(zoom_frame, text="100%", width=5,
                                    font=font(10), fg=COLORS['text_secondary'],
                                    bg=COLORS['bg_surface'], anchor=tk.CENTER)
-        self.zoom_label.pack(side=tk.LEFT, padx=2)
+        self.zoom_label.pack(side=tk.LEFT, padx=4)
         ttk.Button(zoom_frame, text="+", width=3, bootstyle='outline-primary',
-                   command=lambda: self._zoom_preview(0.25)).pack(side=tk.LEFT, padx=2)
+                   command=lambda: self._zoom_preview(0.25)).pack(side=tk.LEFT, padx=4)
         ttk.Button(zoom_frame, text="Fit", width=4, bootstyle='outline-primary',
-                   command=lambda: self._zoom_preview(0, fit=True)).pack(side=tk.LEFT, padx=(6, 0))
+                   command=lambda: self._zoom_preview(0, fit=True)).pack(side=tk.LEFT, padx=(8, 0))
 
-        tk.Label(results_inner, text="Click a field above to preview \u2022 Use +/\u2212 to zoom \u2022 Scroll to pan",
-                 font=font(9), fg=COLORS['text_secondary'], bg=COLORS['bg_surface'], anchor=tk.W).pack(fill=tk.X, pady=(0, 6))
+        wrap_to_width(tk.Label(
+            results_inner, text="Select a field in the list to see where it is on the page. "
+                                "Double-click its \"Filled as\" cell, or press Return, to change it.",
+            font=font(10), fg=COLORS['text_secondary'], bg=COLORS['bg_surface'],
+            anchor=tk.W, justify=tk.LEFT, width=1)).pack(fill=tk.X, pady=(0, 8))
 
         # Preview canvas (scrollable for zoom)
         canvas_frame = tk.Frame(results_inner, bg=COLORS['canvas_border'])
@@ -1102,17 +1650,16 @@ class BulkPDFGenerator:
             xscrollincrement=1, yscrollincrement=1,
         )
         self.preview_canvas.pack(fill=tk.BOTH, expand=True)
+        self.preview_empty_note = EmptyNote(
+            canvas_frame, "A picture of the page, with the selected field marked, appears here.",
+            bg=COLORS['canvas_bg'])
 
         # Mouse wheel scrolling on canvas for panning when zoomed
         def _on_canvas_scroll(event):
             if self.zoom_level > 1.0:
-                if sys.platform == 'darwin':
-                    self.preview_canvas.yview_scroll(int(-1 * event.delta), "units")
-                elif sys.platform == 'linux':
-                    direction = -1 if event.num == 4 else 1
-                    self.preview_canvas.yview_scroll(direction * 3, "units")
-                else:
-                    self.preview_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                # One wheel "unit" here is a pixel (yscrollincrement=1).
+                self.preview_canvas.yview_scroll(wheel_units(event) * SPACE_XL, "units")
+            return 'break'
         self.preview_canvas.bind('<MouseWheel>', _on_canvas_scroll)
         if sys.platform == 'linux':
             self.preview_canvas.bind('<Button-4>', _on_canvas_scroll)
@@ -1124,22 +1671,38 @@ class BulkPDFGenerator:
 
         # What just happened on this tab, where a message box used to open.
         self.status_strip_analyse = StatusStrip(self.tab1_actions)
-        self.status_strip_analyse.pack(fill=tk.X, pady=(0, 6))
+        self.status_strip_analyse.pack(fill=tk.X, pady=(0, 8))
         self._notify('analyse', 'info',
-                     "Choose a PDF form, then press Analyze Fields.")
+                     "Choose a PDF form, then press Analyse Fields.")
 
         # Action buttons row — pinned below the scrolling body
         action_frame = tk.Frame(self.tab1_actions, bg=COLORS['bg_base'])
         action_frame.pack(fill=tk.X)
 
         ttk.Button(action_frame, text="Export Mapping File (.xlsx)", command=self.export_mapping_file, bootstyle='outline-primary').pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(action_frame, text="Save Template Config", command=self.save_template_config, bootstyle='primary').pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(action_frame, text="Skip to Generate PDFs \u2192", command=lambda: self.notebook.select(3), bootstyle='outline-primary').pack(side=tk.RIGHT)
+        self.save_template_btn = ttk.Button(action_frame, text="Save Template", command=self.save_template_config, bootstyle='outline-primary')
+        self.save_template_btn.pack(side=tk.LEFT, padx=(0, 8))
+        # One filled button on this tab: Analyse before, Save Template after.
+        self.pdf_template_path.trace_add('write', lambda *_: self._refresh_analyse_buttons())
+        ttk.Button(action_frame, text="Go to Generate PDFs", command=lambda: self.notebook.select(3), bootstyle='outline-primary').pack(side=tk.RIGHT)
+
+    def _refresh_analyse_buttons(self):
+        """One filled button on the Analyse tab at any moment.
+
+        Analyse Fields until the chosen form has been analysed; Save Template
+        once it has. Choosing a different PDF hands it back to Analyse.
+        """
+        if not hasattr(self, 'analyse_btn'):
+            return   # no window (tests)
+        analysed = bool(self.analyzed_fields) and not self._pdf_needs_analysis(
+            self.pdf_template_path.get())
+        self.analyse_btn.configure(bootstyle='outline-primary' if analysed else 'primary')
+        self.save_template_btn.configure(bootstyle='primary' if analysed else 'outline-primary')
 
     def select_pdf_tab1(self):
         """Select PDF file in Tab 1."""
         filepath = filedialog.askopenfilename(
-            title="Select PDF Template",
+            title="Choose the PDF form",
             filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")]
         )
         if filepath:
@@ -1197,7 +1760,7 @@ class BulkPDFGenerator:
                     f"The template {template.template_name} was not loaded: its PDF"
                     + (f", {pdf_name}," if pdf_name else "")
                     + " is no longer where it was. Choose the PDF with Browse on the "
-                      "Analyze Template tab and press Analyze Fields.")
+                      "Analyse Form tab and press Analyse Fields.")
                 return
             self.current_template = template
             self.pdf_template_path.set(self.current_template.pdf_path)
@@ -1270,13 +1833,10 @@ class BulkPDFGenerator:
             self._refresh_tab2_mappings()
 
             # Show template-specific banner message if mappings were restored
-            if has_saved_mappings and self._tab2_banner_label:
-                C = COLORS
-                self._tab2_banner_frame.config(bg=C['info_bg'])
-                self._tab2_banner_label.config(
-                    text="Mappings restored from saved template. Review if your data file has changed.",
-                    fg=C['info'], bg=C['info_bg'],
-                )
+            if has_saved_mappings and getattr(self, '_tab2_status_label', None) is not None:
+                self._notify('map', 'info',
+                             "Matches restored from the saved template. Check them if "
+                             "your spreadsheet has changed.")
 
             self.update_status(f"Template loaded: {self.current_template.template_name}", 'success')
             self.header_status.config(text=f"Template: {self.current_template.template_name}")
@@ -1310,7 +1870,7 @@ class BulkPDFGenerator:
         if not pdf_path or not os.path.exists(pdf_path):
             self._notify('analyse', 'error',
                          "The PDF form could not be found. Choose it with Browse, "
-                         "then press Analyze Fields.")
+                         "then press Analyse Fields.")
             return
 
         # A template only ever describes the PDF it was saved from. Drop it
@@ -1345,7 +1905,7 @@ class BulkPDFGenerator:
                     text="No fillable form fields found in this PDF."
                 )
                 self.update_status(
-                    "This PDF has no fillable form fields — it may be a scanned "
+                    "This PDF has no fillable form fields. It may be a scanned "
                     "or flattened form", 'warning')
                 self._notify(
                     'analyse', 'warning',
@@ -1592,7 +2152,7 @@ class BulkPDFGenerator:
 
         # Add fields with alternating row colors
         for i, field in enumerate(self.analyzed_fields):
-            length_display = f"{field.length} chars" if field.is_combed else "Single"
+            length_display = f"{field.length} boxes" if field.is_combed else "One box"
             data_type_label = FieldTypeAuditDialog._VALUE_TO_LABEL.get(field.data_type, 'Text')
             row_tag = 'odd' if i % 2 else 'even'
             tags_list = [row_tag]
@@ -1608,6 +2168,9 @@ class BulkPDFGenerator:
                 length_display,
                 data_type_label
             ), tags=tuple(tags_list))
+        if hasattr(self, 'fields_empty_note'):
+            self.fields_empty_note.show(not self.analyzed_fields)
+        self._refresh_analyse_buttons()
 
     def _on_field_double_click(self, event):
         """Handle double-click on a field row to edit its data type inline."""
@@ -1621,6 +2184,19 @@ class BulkPDFGenerator:
         item = self.fields_tree.identify_row(event.y)
         if not item:
             return
+        self._edit_field_type(item)
+
+    def _edit_selected_field_type(self, _event=None):
+        """Return, F2 or Space on a row: the keyboard's double-click."""
+        item = self.fields_tree.focus() or next(iter(self.fields_tree.selection()), '')
+        if item:
+            self.fields_tree.see(item)
+            self._edit_field_type(item)
+        return 'break'
+
+    def _edit_field_type(self, item):
+        """Put a dropdown over the row's "Filled as" cell."""
+        col = '#5'
         idx = self.fields_tree.index(item)
         if idx >= len(self.analyzed_fields):
             return
@@ -1641,6 +2217,7 @@ class BulkPDFGenerator:
         combo.place(x=bbox[0], y=bbox[1], width=bbox[2], height=bbox[3])
         combo.focus_set()
         combo.event_generate('<Button-1>')  # Open the dropdown
+        tree = self.fields_tree
 
         _destroyed = [False]  # Mutable flag to guard against double-destroy
 
@@ -1659,9 +2236,17 @@ class BulkPDFGenerator:
             _safe_destroy()
             self.display_analyzed_fields()
             self._mapping_edited()      # a date field is checked as a date
+            # The table was redrawn: put the selection and the keyboard back.
+            rows = tree.get_children()
+            if idx < len(rows):
+                tree.selection_set(rows[idx])
+                tree.focus(rows[idx])
+            tree.focus_set()
 
         def _on_escape(e=None):
             _safe_destroy()
+            tree.focus_set()
+            return 'break'
 
         combo.bind('<<ComboboxSelected>>', _on_select)
         combo.bind('<Escape>', _on_escape)
@@ -1755,6 +2340,8 @@ class BulkPDFGenerator:
         self.zoom_label.config(text="100%")
 
         # Non-blocking: renderer handles threading + debounce
+        if hasattr(self, 'preview_empty_note'):
+            self.preview_empty_note.show(False)
         self._preview_renderer.request_preview(field, self.zoom_level, dpi=200)
 
     # Moved to generation.py; same functions under their old names.
@@ -1773,7 +2360,7 @@ class BulkPDFGenerator:
         if not self.analyzed_fields:
             self._notify('analyse', 'warning',
                          "There is nothing to export yet. Choose a PDF form and press "
-                         "Analyze Fields first.")
+                         "Analyse Fields first.")
             return
 
         template_name = self.template_name_var.get() or "template"
@@ -1840,7 +2427,7 @@ class BulkPDFGenerator:
                         '- Signature fields cannot be filled automatically — leave blank.',
                         '- Combed fields auto-split text into boxes (e.g. "John" -> J-o-h-n).',
                         '',
-                        'For help: See the Getting Started tab in the app',
+                        'For help: open "How it works" on the Home tab of the app',
                     ]
                 })
                 instructions.to_excel(writer, sheet_name='Instructions', index=False, header=False)
@@ -2046,13 +2633,13 @@ class BulkPDFGenerator:
         if not self.analyzed_fields:
             self._notify('analyse', 'warning',
                          "There is nothing to save yet. Choose a PDF form and press "
-                         "Analyze Fields first.")
+                         "Analyse Fields first.")
             return
 
         template_name = self.template_name_var.get()
         if not template_name:
             self._notify('analyse', 'warning',
-                         "This template has no name. Press Analyze Fields again and "
+                         "This template has no name. Press Analyse Fields again and "
                          "give it one, then save.")
             return
 
@@ -2137,71 +2724,70 @@ class BulkPDFGenerator:
         container = ttk.Frame(tab, padding=str(SPACING['page_padding']))
         container.pack(fill=tk.BOTH, expand=True)
 
-        # ── Guidance banner ───────────────────────────────────────────
-        self._tab2_banner_frame = tk.Frame(container, bg=C['bg_surface'], padx=12, pady=8)
-        self._tab2_banner_frame.pack(fill=tk.X, pady=(0, SPACING['section_gap']))
-        self._tab2_banner_label = tk.Label(
-            self._tab2_banner_frame,
-            text="Start by analysing a PDF template on Tab 1.",
-            font=font(10),
-            fg=C['text_secondary'],
-            bg=C['bg_surface'],
-            anchor='w',
-            wraplength=680,
-        )
-        self._tab2_banner_label.pack(anchor='w')
+        # (A banner used to sit here and say what the strip at the foot of the
+        # tab also said. The strip is the one place this tab speaks.)
 
-        # ── Card 1: Data File ──────────────────────────────────────────
-        file_inner = self.create_section(
-            container,
-            "Data File",
-            subtitle="The Excel or CSV file whose columns will be mapped to PDF fields.",
-        )
-
-        self._tab2_file_label = tk.Label(
-            file_inner,
-            text="No data file loaded — load your data file on the Generate tab first.",
-            font=font(10),
-            fg=C['text_tertiary'],
-            bg=C['bg_surface'],
-            anchor='w',
-            wraplength=680,
-        )
-        self._tab2_file_label.pack(anchor='w', pady=(0, 4))
-
-        # ── Card 2: Field Mappings ─────────────────────────────────────
+        # ── One card: which spreadsheet, how many matched, then the list ──
+        # (The spreadsheet's name had a card of its own; on a 768px laptop
+        # that left room for one row of the list.)
         mappings_inner = self.create_section(
             container,
-            "Field Mappings",
-            subtitle="Match each PDF form field to the Excel column that contains its data.",
+            "Match fields to columns",
+            subtitle="Each field on the form is filled from the spreadsheet column chosen beside it.",
             expand=True,
         )
 
+        summary_row = tk.Frame(mappings_inner, bg=C['bg_surface'])
+        summary_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
+
+        self._tab2_file_label = tk.Label(
+            summary_row,
+            text=self._MAP_NO_SPREADSHEET,
+            font=font(10),
+            fg=C['text_secondary'],
+            bg=C['bg_surface'],
+            anchor='e',
+        )
+        self._tab2_file_label.pack(side=tk.RIGHT, padx=(SPACE_LG, 0))
+
         # Status line (updated by _update_mapping_status)
         self._tab2_status_label = tk.Label(
-            mappings_inner,
-            text="Analyze a PDF template on Tab 1 to begin.",
+            summary_row,
+            text=self._MAP_EMPTY_NO_FORM,
             font=font(10),
             fg=C['text_secondary'],
             bg=C['bg_surface'],
             anchor='w',
+            justify='left',
+            width=1,
         )
-        self._tab2_status_label.pack(anchor='w', pady=(0, SPACING['element_gap']))
+        wrap_to_width(self._tab2_status_label).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         # Column header row
         header_frame = tk.Frame(mappings_inner, bg=C['bg_surface'])
         header_frame.pack(fill=tk.X, pady=(0, 4))
-        tk.Label(header_frame, text="PDF Field", font=font(9, 'bold'),
-                 fg=C['text_secondary'], bg=C['bg_surface'], width=28, anchor='w').pack(side=tk.LEFT)
-        tk.Label(header_frame, text="Excel Column", font=font(9, 'bold'),
-                 fg=C['text_secondary'], bg=C['bg_surface'], width=28, anchor='w').pack(side=tk.LEFT, padx=(8, 0))
-        tk.Label(header_frame, text="Status", font=font(9, 'bold'),
-                 fg=C['text_secondary'], bg=C['bg_surface'], width=2, anchor='w').pack(side=tk.LEFT, padx=(8, 0))
-        tk.Label(header_frame, text="Hint", font=font(9, 'bold'),
+        # The same widths, in characters, as the rows built in
+        # _refresh_tab2_mappings, so each heading sits over its column.
+        tk.Label(header_frame, text="Form field", font=font(10, 'bold'),
+                 fg=C['text_secondary'], bg=C['bg_surface'],
+                 width=self._MAP_FIELD_CHARS, anchor='w').pack(side=tk.LEFT)
+        # The dropdown is a little wider than its character count: measure one.
+        probe = ttk.Combobox(header_frame, width=self._MAP_COLUMN_CHARS)
+        column_width = probe.winfo_reqwidth()
+        probe.destroy()
+        column_heading = tk.Frame(header_frame, bg=C['bg_surface'], width=column_width, height=1)
+        column_heading.pack(side=tk.LEFT, padx=(8, 0), fill=tk.Y)
+        column_heading.pack_propagate(False)
+        tk.Label(column_heading, text="Spreadsheet column", font=font(10, 'bold'),
+                 fg=C['text_secondary'], bg=C['bg_surface'], anchor='w').pack(fill=tk.BOTH, expand=True)
+        tk.Label(header_frame, text="Status", font=font(10, 'bold'),
+                 fg=C['text_secondary'], bg=C['bg_surface'],
+                 width=self._MAP_STATUS_CHARS, anchor='w').pack(side=tk.LEFT, padx=(8, 0))
+        tk.Label(header_frame, text="Note", font=font(10, 'bold'),
                  fg=C['text_secondary'], bg=C['bg_surface'], anchor='w').pack(side=tk.LEFT, padx=(8, 0), fill=tk.X, expand=True)
 
         # Thin separator
-        tk.Frame(mappings_inner, bg=C['border_subtle'], height=1).pack(fill=tk.X, pady=(0, 6))
+        tk.Frame(mappings_inner, bg=C['border_subtle'], height=1).pack(fill=tk.X, pady=(0, 8))
 
         # Scrollable frame that holds the per-field rows
         scroll = ScrollableFrame(mappings_inner)
@@ -2215,9 +2801,8 @@ class BulkPDFGenerator:
         # ── Pinned below the scrolling body, as on the other two tabs ──
         # What just happened on this tab, where a message box used to open.
         self.status_strip_map = StatusStrip(self.tab2_actions)
-        self.status_strip_map.pack(fill=tk.X, pady=(0, 6))
-        self._notify('map', 'info',
-                     "Each PDF field is filled from the column chosen beside it.")
+        self.status_strip_map.pack(fill=tk.X, pady=(0, 8))
+        self._notify('map', 'info', self._MAP_EMPTY_NO_FORM)
 
         btn_frame = tk.Frame(self.tab2_actions, bg=C['bg_base'])
         btn_frame.pack(fill=tk.X)
@@ -2242,6 +2827,17 @@ class BulkPDFGenerator:
 
     # ── Tab 2 helper methods ───────────────────────────────────────────────
 
+    # Column widths in characters, shared by the heading row and every row.
+    _MAP_FIELD_CHARS = 24
+    _MAP_COLUMN_CHARS = 24
+    _MAP_STATUS_CHARS = 11      # "Not matched"
+    # What the tab says while it has nothing to list.
+    _MAP_NO_SPREADSHEET = "No spreadsheet loaded yet"
+    _MAP_EMPTY_NO_FORM = ("The form's fields will be listed here. Start on the Analyse Form "
+                          "tab: choose a PDF form and press Analyse Fields.")
+    _MAP_EMPTY_NO_DATA = ("The form is analysed. Its fields will be listed here once your "
+                          "spreadsheet is loaded on the Generate PDFs tab.")
+
     def _refresh_tab2_mappings(self):
         """Rebuild the Tab 2 mapping rows from current analyzed_fields and df columns.
 
@@ -2253,38 +2849,26 @@ class BulkPDFGenerator:
 
         C = COLORS
 
-        # Update the guidance banner
-        self._update_tab2_banner()
-
         # Update the data-file label
         excel_path = self.excel_file_path.get()
-        if excel_path:
+        if excel_path and self.df is not None:
             self._tab2_file_label.config(
-                text=os.path.basename(excel_path),
-                fg=C['text_primary'],
-            )
+                text=f"Spreadsheet: {elide(os.path.basename(excel_path), 44)}")
         else:
-            self._tab2_file_label.config(
-                text="No data file loaded — load your data file on the Generate tab first.",
-                fg=C['text_tertiary'],
-            )
+            self._tab2_file_label.config(text=self._MAP_NO_SPREADSHEET)
 
         # Case 1: No PDF analyzed yet
         if not self.analyzed_fields:
-            self._tab2_status_label.config(
-                text="Analyze a PDF template on Tab 1 to begin.",
-                fg=C['text_secondary'],
-            )
+            self._tab2_status_label.config(text=self._MAP_EMPTY_NO_FORM, fg=C['text_secondary'])
+            self._notify('map', 'info', self._MAP_EMPTY_NO_FORM)
             self._clear_mapping_rows()
             self._set_mapping_buttons(enabled=False)
             return
 
         # Case 2: PDF analyzed but no Excel loaded
         if self.df is None:
-            self._tab2_status_label.config(
-                text="Load your data file on the Generate tab to see available columns.",
-                fg=C['text_secondary'],
-            )
+            self._tab2_status_label.config(text=self._MAP_EMPTY_NO_DATA, fg=C['text_secondary'])
+            self._notify('map', 'info', self._MAP_EMPTY_NO_DATA)
             self._clear_mapping_rows()
             self._set_mapping_buttons(enabled=False)
             return
@@ -2324,19 +2908,19 @@ class BulkPDFGenerator:
                 # Update status and hint
                 mapped = (field.excel_column is not None)
                 status_lbl.config(
-                    text="✓" if mapped else "–",
+                    text="Matched" if mapped else "Not matched",
                     fg=C['success'] if mapped else C['text_tertiary'],
                 )
                 if mapped:
                     was_auto = getattr(field, '_auto_mapped', False)
                     hint_lbl.config(
-                        text="auto-matched" if was_auto else "manual",
-                        fg=C['success'] if was_auto else C['info'],
+                        text="by name" if was_auto else "chosen by you",
+                        fg=C['text_secondary'],
                     )
                 elif CRYPTIC_FIELD_RE.match(field.field_name):
-                    hint_lbl.config(text="⚠ cryptic name — check visual preview", fg=C['warning'])
+                    hint_lbl.config(text="Check the preview: unclear field name", fg=C['warning'])
                 else:
-                    hint_lbl.config(text="⚠ will be blank", fg=C['warning'])
+                    hint_lbl.config(text="Will be left blank", fg=C['text_secondary'])
 
                 self._tab2_combos[field.field_name] = (combo, status_lbl)
         else:
@@ -2347,18 +2931,22 @@ class BulkPDFGenerator:
 
             for field in self.analyzed_fields:
                 row = tk.Frame(self._tab2_mapping_frame, bg=C['bg_surface'])
-                row.pack(fill=tk.X, pady=2)
+                row.pack(fill=tk.X, pady=4)
 
-                # PDF field name label
-                tk.Label(
+                # PDF field name label. A long name is shortened in the
+                # middle; the whole name shows when the pointer rests on it.
+                name_lbl = tk.Label(
                     row,
-                    text=field.field_name,
+                    text=elide(field.field_name, self._MAP_FIELD_CHARS + 4),
                     font=font(10),
                     fg=C['text_primary'],
                     bg=C['bg_surface'],
-                    width=28,
+                    width=self._MAP_FIELD_CHARS,
                     anchor='w',
-                ).pack(side=tk.LEFT)
+                )
+                name_lbl.pack(side=tk.LEFT)
+                if len(field.field_name) > self._MAP_FIELD_CHARS:
+                    Tooltip(name_lbl, field.field_name)
 
                 # Determine initial combobox value
                 if field.excel_column and field.excel_column in col_set:
@@ -2371,7 +2959,7 @@ class BulkPDFGenerator:
                     row,
                     values=column_options,
                     state="readonly",
-                    width=28,   # with Status at 2, a row fits 1000px at 150%
+                    width=self._MAP_COLUMN_CHARS,   # a row still fits 1000px at 150%
                 )
                 combo.set(initial)
                 combo.pack(side=tk.LEFT, padx=(8, 0))
@@ -2380,11 +2968,11 @@ class BulkPDFGenerator:
                 mapped = (initial != "-- not mapped --")
                 status_lbl = tk.Label(
                     row,
-                    text="✓" if mapped else "–",
+                    text="Matched" if mapped else "Not matched",
                     font=font(10),
                     fg=C['success'] if mapped else C['text_tertiary'],
                     bg=C['bg_surface'],
-                    width=2,
+                    width=self._MAP_STATUS_CHARS,
                     anchor='w',
                 )
                 status_lbl.pack(side=tk.LEFT, padx=(8, 0))
@@ -2392,19 +2980,19 @@ class BulkPDFGenerator:
                 # Diagnostic hint label
                 if mapped:
                     was_auto = getattr(field, '_auto_mapped', False)
-                    hint_text = "auto-matched" if was_auto else "manual"
-                    hint_colour = C['success'] if was_auto else C['info']
+                    hint_text = "by name" if was_auto else "chosen by you"
+                    hint_colour = C['text_secondary']
                 elif CRYPTIC_FIELD_RE.match(field.field_name):
-                    hint_text = "⚠ cryptic name — check visual preview"
+                    hint_text = "Check the preview: unclear field name"
                     hint_colour = C['warning']
                 else:
-                    hint_text = "⚠ will be blank"
-                    hint_colour = C['warning']
+                    hint_text = "Will be left blank"
+                    hint_colour = C['text_secondary']
 
                 hint_lbl = tk.Label(
                     row,
                     text=hint_text,
-                    font=font(9),
+                    font=font(10),
                     fg=hint_colour,
                     bg=C['bg_surface'],
                     width=1,
@@ -2436,41 +3024,28 @@ class BulkPDFGenerator:
         self._update_mapping_status()
         self._set_mapping_buttons(enabled=True)
 
-    def _update_tab2_banner(self):
-        """Update the guidance banner at the top of Tab 2 based on mapping state."""
-        if self._tab2_banner_label is None:
-            return
-        C = COLORS
+    def _say_mapping_state(self):
+        """Put the state of the matching in this tab's strip.
 
-        if not self.analyzed_fields:
-            text = "Start by analysing a PDF template on Tab 1."
-            bg = C['bg_surface']
-            fg = C['text_secondary']
-        elif self.df is None:
-            text = "PDF analysed — now load your data file on the Generate tab."
-            bg = C['info_bg']
-            fg = C['info']
+        The strip is the only place the Map tab speaks (a banner at the top
+        used to repeat it). Amber is kept for when nothing matched at all:
+        a few fields left blank is common and is not a fault.
+        """
+        total = len(self.analyzed_fields)
+        mapped = sum(1 for f in self.analyzed_fields if f.excel_column is not None)
+        if mapped == total:
+            self._notify('map', 'success', f"All {total} fields are matched to a column.")
+        elif mapped == 0:
+            self._notify('map', 'warning',
+                         "No field matched a column by name. Choose a column for each one, "
+                         "or it will be left blank on the PDF.")
         else:
-            total = len(self.analyzed_fields)
-            mapped = sum(1 for f in self.analyzed_fields if f.excel_column is not None)
-            if mapped == total:
-                text = f"All {total} fields mapped ✓"
-                bg = C['success_bg']
-                fg = C['success']
-            elif mapped == 0:
-                text = (f"No fields could be auto-matched — set each one manually below, "
-                        f"or they will be left blank in the output.")
-                bg = C['warning_bg']
-                fg = C['warning']
-            else:
-                unmatched = total - mapped
-                text = (f"{unmatched} field(s) couldn't be auto-matched — "
-                        f"set them manually below, or they'll be left blank.")
-                bg = C['warning_bg']
-                fg = C['warning']
-
-        self._tab2_banner_frame.config(bg=bg)
-        self._tab2_banner_label.config(text=text, fg=fg, bg=bg)
+            unmatched = total - mapped
+            self._notify(
+                'map', 'info',
+                f"{unmatched} {'field has' if unmatched == 1 else 'fields have'} no column "
+                f"and will be left blank on the PDF. Choose a column beside "
+                f"{'it' if unmatched == 1 else 'them'} if that is not what you want.")
 
     def _clear_mapping_rows(self):
         """Destroy all child widgets inside the mapping scroll frame."""
@@ -2499,7 +3074,7 @@ class BulkPDFGenerator:
                 break
         mapped = (val != "-- not mapped --")
         status_lbl.config(
-            text="✓" if mapped else "–",
+            text="Matched" if mapped else "Not matched",
             fg=COLORS['success'] if mapped else COLORS['text_tertiary'],
         )
         self._update_mapping_status()
@@ -2574,23 +3149,9 @@ class BulkPDFGenerator:
             return
         total = len(self.analyzed_fields)
         mapped = sum(1 for f in self.analyzed_fields if f.excel_column is not None)
-        C = COLORS
-        if mapped == total:
-            self._tab2_status_label.config(
-                text=f"All {total} fields mapped \u2713",
-                fg=C['success'],
-            )
-        elif mapped == 0:
-            self._tab2_status_label.config(
-                text="No fields mapped \u2014 use Auto-Map or set manually.",
-                fg=C['text_secondary'],
-            )
-        else:
-            unmatched = total - mapped
-            self._tab2_status_label.config(
-                text=f"{mapped} of {total} fields mapped, {unmatched} unmatched.",
-                fg=C['warning'],
-            )
+        self._tab2_status_label.config(
+            text=f"{mapped} of {total} fields matched.", fg=COLORS['text_secondary'])
+        self._say_mapping_state()
 
     # ========== TAB 3: GENERATE PDFs (From original app) ==========
 
@@ -2604,43 +3165,55 @@ class BulkPDFGenerator:
         # Saved-template row. (A "Template:" dropdown used to sit here; it
         # was never filled or read.)
         template_frame = tk.Frame(container, bg=COLORS['bg_base'])
-        template_frame.pack(fill=tk.X, pady=(0, 6))
+        template_frame.pack(fill=tk.X, pady=(0, 8))
 
         ttk.Button(template_frame, text="Load a saved template...", command=self.change_template_tab3, bootstyle='outline-primary').pack(side=tk.LEFT, padx=(0, 8))
 
         # Own row: on the template row it widened the page past a 1000px window.
         # Plain grey: it is a hint, not a result, so it does not use a status colour.
-        self.matching_status_label = ttk.Label(container, text="Columns are matched to PDF fields automatically — check Tab 2 to adjust.", style='Secondary.TLabel')
-        self.matching_status_label.pack(anchor=tk.W, pady=(0, SPACING['section_gap']))
+        self.matching_status_label = ttk.Label(container, text="Columns are matched to the form's fields by name. Use the Map Fields tab to change a match.", style='Secondary.TLabel')
+        self.matching_status_label.configure(width=1)   # wrap, never widen the page
+        self.matching_status_label.pack(fill=tk.X, pady=(0, SPACING['section_gap']))
+        wrap_to_width(self.matching_status_label)
 
         # File Selection section
-        file_inner = self.create_section(container, "Select Files")
+        file_inner = self.create_section(container, "Choose the files")
 
         # PDF Template selection
         pdf_row = tk.Frame(file_inner, bg=COLORS['bg_surface'])
         pdf_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
-        tk.Label(pdf_row, text="PDF Template:", width=18, anchor=tk.W,
+        tk.Label(pdf_row, text="PDF form:", width=18, anchor=tk.W,
                  font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT)
-        ttk.Entry(pdf_row, textvariable=self.pdf_template_path, width=20).pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.pdf_entry_tab3 = PathEntry(pdf_row, self.pdf_template_path, width=20)
+        self.pdf_entry_tab3.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
         ttk.Button(pdf_row, text="Browse...", command=self.select_pdf_tab3, width=10, bootstyle='outline-primary').pack(side=tk.LEFT)
 
         # Excel file selection
         excel_row = tk.Frame(file_inner, bg=COLORS['bg_surface'])
         excel_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
-        tk.Label(excel_row, text="Excel Data File:", width=18, anchor=tk.W,
+        tk.Label(excel_row, text="Spreadsheet:", width=18, anchor=tk.W,
                  font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT)
-        ttk.Entry(excel_row, textvariable=self.excel_file_path, width=20).pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.excel_entry_tab3 = PathEntry(excel_row, self.excel_file_path, width=20)
+        self.excel_entry_tab3.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
         ttk.Button(excel_row, text="Browse...", command=self.select_excel_tab3, width=10, bootstyle='outline-primary').pack(side=tk.LEFT)
 
         # Output folder selection
         output_row = tk.Frame(file_inner, bg=COLORS['bg_surface'])
         output_row.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
-        tk.Label(output_row, text="Output Folder:", width=18, anchor=tk.W,
+        tk.Label(output_row, text="Output folder:", width=18, anchor=tk.W,
                  font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT)
-        ttk.Entry(output_row, textvariable=self.output_dir_path, width=20).pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.output_entry_tab3 = PathEntry(output_row, self.output_dir_path, width=20)
+        self.output_entry_tab3.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
         ttk.Button(output_row, text="Browse...", command=self.select_output_dir_tab3, width=10, bootstyle='outline-primary').pack(side=tk.LEFT)
-        tk.Label(output_row, text="(optional)", font=font(9),
-                 fg=COLORS['text_tertiary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT, padx=(6, 0))
+        wrap_to_width(tk.Label(
+            file_inner, text="Leave the output folder empty to save the PDFs in a "
+                             "\"Completed Applications\" folder beside your spreadsheet.",
+            font=font(10), fg=COLORS['text_secondary'], bg=COLORS['bg_surface'],
+            anchor=tk.W, justify=tk.LEFT, width=1)).pack(fill=tk.X)
+        # Return in any of the three boxes does what this card's button does.
+        for entry in (self.pdf_entry_tab3, self.excel_entry_tab3, self.output_entry_tab3):
+            for sequence in ('<Return>', '<KP_Enter>'):
+                entry.bind(sequence, lambda e: self.load_pressed_tab3() or 'break')
 
         # Load button
         btn_row = tk.Frame(file_inner, bg=COLORS['bg_surface'])
@@ -2657,7 +3230,7 @@ class BulkPDFGenerator:
         tk.Label(self.review_types_row_tab3,
                  text="The form's fields were read automatically.",
                  font=font(10), fg=COLORS['text_secondary'],
-                 bg=COLORS['bg_surface']).pack(side=tk.LEFT, padx=(0, 10))
+                 bg=COLORS['bg_surface']).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(self.review_types_row_tab3, text="Review field types",
                    command=self.review_field_types_tab3,
                    bootstyle='outline-primary').pack(side=tk.LEFT)
@@ -2670,7 +3243,7 @@ class BulkPDFGenerator:
         # The count line: how many of the selected rows are ready, and how
         # many are not. Always in view above the list.
         self.check_count_strip_tab3 = StatusStrip(validation_inner)
-        self.check_count_strip_tab3.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
+        self.check_count_strip_tab3.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
         self.check_count_strip_tab3.show('info', "Nothing has been checked yet.")
         validation_scroll = ttk.Scrollbar(validation_inner, orient=tk.VERTICAL)
         validation_scroll.pack(side=tk.RIGHT, fill=tk.Y)
@@ -2684,7 +3257,7 @@ class BulkPDFGenerator:
             selectforeground=COLORS['text_primary'],
             relief='flat',
             borderwidth=0,
-            padx=10,
+            padx=8,
             pady=8,
             font=font(10),
         )
@@ -2693,6 +3266,12 @@ class BulkPDFGenerator:
         self.validation_text_tab3.tag_configure('ok', foreground=COLORS['success'])
         self.validation_text_tab3.tag_configure('check', foreground=COLORS['warning'])
         self.validation_text_tab3.tag_configure('problem', foreground=COLORS['error'])
+        self.validation_text_tab3.tag_configure('note', foreground=COLORS['text_secondary'])
+        self.validation_text_tab3.config(state=tk.NORMAL)
+        self.validation_text_tab3.insert(
+            tk.END, "Anything to fix or check in your spreadsheet will be listed here "
+                    "once it is loaded.", 'note')
+        self.validation_text_tab3.config(state=tk.DISABLED)
         # Keep a reference for pack_forget compatibility
         self.validation_frame_tab3 = validation_inner.master.master
 
@@ -2700,18 +3279,20 @@ class BulkPDFGenerator:
         selection_frame = tk.Frame(container, bg=COLORS['bg_base'])
         selection_frame.pack(fill=tk.X, pady=(0, SPACING['element_gap']))
 
-        tk.Label(selection_frame, text="Select records to process:", font=font(11),
+        tk.Label(selection_frame, text="Rows to include:", font=font(11),
                  fg=COLORS['text_primary'], bg=COLORS['bg_base']).pack(side=tk.LEFT)
 
-        ttk.Button(selection_frame, text="Select All", command=self.select_all_tab3, bootstyle='outline-primary').pack(side=tk.LEFT, padx=(15, 5))
-        ttk.Button(selection_frame, text="Deselect All", command=self.deselect_all_tab3, bootstyle='outline-primary').pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(selection_frame, text="Select All", command=self.select_all_tab3, bootstyle='outline-primary').pack(side=tk.LEFT, padx=(16, 4))
+        ttk.Button(selection_frame, text="Deselect All", command=self.deselect_all_tab3, bootstyle='outline-primary').pack(side=tk.LEFT, padx=(0, 4))
 
         self.selection_count_label_tab3 = ttk.Label(selection_frame, text="", style='Secondary.TLabel')
         self.selection_count_label_tab3.pack(side=tk.RIGHT)
 
         # Record Preview section
-        preview_inner = self.create_section(container, "Record Preview",
-                                            subtitle="Click rows to select or deselect", expand=True)
+        preview_inner = self.create_section(
+            container, "Rows in your spreadsheet",
+            subtitle="Click a row, or press Space on it, to include it or leave it out.",
+            expand=True)
 
         # Store the preview parent so _rebuild_preview_treeview can recreate the treeview
         self._preview_inner = preview_inner
@@ -2722,7 +3303,7 @@ class BulkPDFGenerator:
         self._build_treeview_in(preview_inner)
 
         # Summary label
-        self.summary_label_tab3 = ttk.Label(container, text="No data loaded", style='Secondary.TLabel')
+        self.summary_label_tab3 = ttk.Label(container, text="No spreadsheet loaded yet", style='Secondary.TLabel')
         self.summary_label_tab3.pack(pady=(8, 4))
 
         # The status strip, progress, results and the Generate button are
@@ -2733,12 +3314,14 @@ class BulkPDFGenerator:
         # Load result, validation summary, progress and the final result,
         # coloured by what the words say (success, warning, error or info).
         self.status_strip_tab3 = StatusStrip(self.tab3_actions)
-        self.status_strip_tab3.pack(fill=tk.X, pady=(0, 6))
+        self.status_strip_tab3.pack(fill=tk.X, pady=(0, 8))
         self.results_open_btn_tab3 = ttk.Button(
             self.status_strip_tab3, text="Open Output Folder",
             command=self._open_last_output_folder,
             bootstyle='outline-primary',
         )   # packed on the right of the strip once a batch has written files
+        Tooltip(self.results_open_btn_tab3,
+                lambda: str(getattr(self, '_last_output_folder', None) or ''))
         self.results_summary_btn_tab3 = ttk.Button(
             self.status_strip_tab3, text="Open summary",
             command=self._open_last_summary,
@@ -2751,12 +3334,12 @@ class BulkPDFGenerator:
         # ── Progress row (shown only while a batch runs) ──
         self.progress_frame_tab3 = tk.Frame(self.tab3_actions, bg=COLORS['bg_base'])
         progress_row = tk.Frame(self.progress_frame_tab3, bg=COLORS['bg_base'])
-        progress_row.pack(fill=tk.X, pady=(2, 4))
+        progress_row.pack(fill=tk.X, pady=(4, 4))
 
         self.cancel_btn_tab3 = ttk.Button(
             progress_row, text="Cancel", command=self.cancel_generation_tab3,
             bootstyle='outline-danger')
-        self.cancel_btn_tab3.pack(side=tk.RIGHT, padx=(10, 0))
+        self.cancel_btn_tab3.pack(side=tk.RIGHT, padx=(8, 0))
 
         self.progress_var_tab3 = tk.DoubleVar()
         self.progress_bar_tab3 = ttk.Progressbar(progress_row, variable=self.progress_var_tab3, maximum=100)
@@ -2772,7 +3355,7 @@ class BulkPDFGenerator:
         self.results_frame_tab3 = tk.Frame(self.tab3_actions, bg=COLORS['bg_surface'])
 
         results_inner = tk.Frame(self.results_frame_tab3, bg=COLORS['bg_surface'],
-                                 padx=10, pady=8)
+                                 padx=8, pady=8)
         results_inner.pack(fill=tk.BOTH, expand=True)
 
         # Five lines with a scrollbar. The panel lives in the pinned bar, so
@@ -2783,7 +3366,7 @@ class BulkPDFGenerator:
         self.results_detail_tab3 = tk.Text(
             results_inner, width=1, height=5, wrap=tk.WORD, state=tk.DISABLED,   # width: fills; not Tk's 80-char default
             bg=COLORS['bg_input'], fg=COLORS['text_primary'],
-            relief='flat', borderwidth=0, padx=10, pady=8,
+            relief='flat', borderwidth=0, padx=8, pady=8,
             font=font(10), yscrollcommand=results_scroll.set,
         )
         self.results_detail_tab3.pack(side=tk.LEFT, fill=tk.X, expand=True)
@@ -2793,21 +3376,20 @@ class BulkPDFGenerator:
 
         # Off by default and kept for the session only: it is not a setting.
         self.combine_var_tab3 = tk.BooleanVar(value=False)
-        # The bar is the page colour, not a white card.
-        ttk.Style().configure('Page.TCheckbutton', background=COLORS['bg_base'])
+        # The bar is the page colour, not a white card (theme.py: Page.TCheckbutton).
         self.combine_check_tab3 = ttk.Checkbutton(
             self.tab3_actions, text="Also make one combined PDF for printing",
             variable=self.combine_var_tab3, style='Page.TCheckbutton')
-        self.combine_check_tab3.pack(pady=(2, 4))
+        self.combine_check_tab3.pack(pady=(4, 4))
 
         # Generate Button (large CTA)
         self.generate_btn_tab3 = ttk.Button(
             self.tab3_actions,
-            text="Generate PDFs for Selected Records",
+            text="Generate PDFs",
             command=self.start_generation_tab3,
             state=tk.DISABLED,
             bootstyle='primary',
-            padding=(32, 14),
+            padding=(SPACE_XXL, SPACE_MD),
         )
         self.generate_btn_tab3.pack(pady=(4, 0))
 
@@ -2922,12 +3504,14 @@ class BulkPDFGenerator:
         if hasattr(self, 'tree_tab3'):
             for item in self.tree_tab3.get_children():
                 self.tree_tab3.delete(item)
+        if hasattr(self, 'rows_empty_note'):
+            self.rows_empty_note.show(True)
         if hasattr(self, 'selection_count_label_tab3'):
             self.update_selection_count_tab3()
         else:
             self.generate_btn_tab3.config(state=tk.DISABLED)
         if hasattr(self, 'summary_label_tab3'):
-            self.summary_label_tab3.config(text="No data loaded")
+            self.summary_label_tab3.config(text="No spreadsheet loaded yet")
         self._set_load_button_primary(True)
         self._set_strip_tab3('error', message)
         self._set_status_bar(status, 'error')
@@ -2941,7 +3525,8 @@ class BulkPDFGenerator:
 
     def _show_load_summary_tab3(self):
         """Say in the strip and the status bar what the last load found."""
-        name = os.path.basename(self.excel_file_path.get())
+        # A very long file name is shortened so the strip keeps to a line or two.
+        name = elide(os.path.basename(self.excel_file_path.get()), 60)
         if self._load_counts is None:
             rows = len(self.df) if self.df is not None else 0
         else:
@@ -2973,8 +3558,11 @@ class BulkPDFGenerator:
 
         kind follows the content: a problem that changes what is printed is
         'error', anything to check is 'warning', a clean check is 'success'.
+        Fields left blank because no column matched them are common and are
+        not a fault: on their own they make the strip 'info', never amber.
         """
-        notes = self._validation_notes
+        blanks = self._blank_fields_noted
+        notes = self._validation_notes - (1 if blanks else 0)
         if self._check_counts is None:      # nothing has been checked
             text, problems, to_check = "", 0, 0
         else:
@@ -2983,9 +3571,15 @@ class BulkPDFGenerator:
             if not (ready or problems or to_check):
                 to_check = 1                # "No rows are selected." is not good news
         if notes:
-            text += (" Also read the note under Validation." if notes == 1
-                     else f" Also read the {notes} notes under Validation.")
-        kind = 'error' if problems else 'warning' if (to_check or notes) else 'success'
+            text += (" Read the note under Validation." if notes == 1
+                     else f" Read the {notes} notes under Validation.")
+        elif blanks and text and not (problems or to_check):
+            # Said only when it is the one thing to say: with rows to fix the
+            # strip is long enough, and the fields are named under Validation.
+            text += (" 1 field has no column and stays blank." if blanks == 1
+                     else f" {blanks} fields have no column and stay blank.")
+        kind = ('error' if problems else 'warning' if (to_check or notes)
+                else 'info' if blanks else 'success')
         return kind, text.strip()
 
     def _show_check_summary_tab3(self):
@@ -3015,21 +3609,30 @@ class BulkPDFGenerator:
         self.tree_tab3 = ttk.Treeview(parent, columns=all_cols, show='headings', height=12)
 
         # Fixed columns
-        self.tree_tab3.heading('selected', text='Sel')
-        self.tree_tab3.heading('row', text='#')
+        self.tree_tab3.heading('selected', text='Include')
+        self.tree_tab3.heading('row', text='Row')
         self.tree_tab3.heading('status', text='Status')
-        self.tree_tab3.column('selected', width=40, anchor='center')
-        self.tree_tab3.column('row', width=40, anchor='center')
+        # Wide enough for the heading at any text size: 40px cut "Include" short.
+        heading_font = tkfont.nametofont('TkHeadingFont')
+        narrow = max(heading_font.measure('Include'), heading_font.measure('Row')) + SPACE_XL
+        self.tree_tab3.column('selected', width=narrow, minwidth=narrow, stretch=False, anchor='center')
+        self.tree_tab3.column('row', width=narrow, minwidth=narrow, stretch=False, anchor='center')
         self.tree_tab3.column('status', width=180)
 
         # Dynamic columns — headings from field names
         for col_id, field in zip(dynamic_ids, self._preview_columns):
-            display_name = field.field_name.replace('_', ' ')
+            display_name = elide(field.field_name.replace('_', ' '), 28)
             self.tree_tab3.heading(col_id, text=display_name)
             self.tree_tab3.column(col_id, width=140)
 
         # Bind click event for toggling selection
         self.tree_tab3.bind('<ButtonRelease-1>', self.toggle_selection_tab3)
+        # Keyboard: Space ticks or unticks the row the arrow keys are on;
+        # Ctrl/Cmd+A ticks every row.
+        self.tree_tab3.bind('<space>', self.toggle_focused_rows_tab3)
+        for sequence in select_all_sequences():
+            self.tree_tab3.bind(sequence, lambda e: self.select_all_tab3() or 'break')
+        self.tree_tab3.bind('<FocusIn>', self._tree_focus_in_tab3, add='+')
 
         # Scrollbar for treeview
         self._tree_scrollbar = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=self.tree_tab3.yview)
@@ -3041,6 +3644,11 @@ class BulkPDFGenerator:
         # Setup treeview tags and hover
         setup_treeview_tags(self.tree_tab3)
         bind_treeview_hover(self.tree_tab3)
+
+        self.rows_empty_note = EmptyNote(
+            parent, "The rows of your spreadsheet will be listed here.\n"
+                    "Choose the files above, then press Load & Preview Data.")
+        self.rows_empty_note.show(not self.tree_tab3.get_children())
 
     def _rebuild_preview_treeview(self):
         """Destroy and recreate the preview treeview with updated dynamic columns."""
@@ -3055,7 +3663,7 @@ class BulkPDFGenerator:
     def select_pdf_tab3(self):
         """Select PDF in Tab 3."""
         filepath = filedialog.askopenfilename(
-            title="Select PDF Template",
+            title="Choose the PDF form",
             filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")]
         )
         if filepath:
@@ -3067,7 +3675,7 @@ class BulkPDFGenerator:
     def select_excel_tab3(self):
         """Select Excel file in Tab 3."""
         filepath = filedialog.askopenfilename(
-            title="Select Data File (Excel or CSV)",
+            title="Choose the spreadsheet (Excel or CSV)",
             filetypes=[("Excel files", "*.xlsx *.xls"), ("CSV files", "*.csv"), ("All files", "*.*")]
         )
         if filepath:
@@ -3105,22 +3713,24 @@ class BulkPDFGenerator:
         result = {'choice': None}
 
         dialog = tk.Toplevel(self.root)
-        dialog.title("Select Sheet")
+        dialog.title("Choose a sheet")
         dialog.resizable(False, False)
-        dialog.configure(bg=C['bg_base'])
+        dialog.transient(self.root)
+        # The same look as the dialogs in dialogs.py.
+        dialog.configure(bg=C['bg_elevated'])
 
         # Content
-        inner = tk.Frame(dialog, bg=C['bg_base'], padx=24, pady=20)
+        inner = tk.Frame(dialog, bg=C['bg_elevated'], padx=SPACE_XL, pady=SPACE_XL)
         inner.pack(fill=tk.BOTH, expand=True)
 
         tk.Label(inner,
-            text="This workbook has multiple sheets.",
-            font=font(12, 'bold'), fg=C['text_primary'], bg=C['bg_base'],
+            text="Choose a sheet",
+            font=font(FONT_SIZE_TITLE, 'bold'), fg=C['text_primary'], bg=C['bg_elevated'],
         ).pack(anchor=tk.W)
         tk.Label(inner,
-            text="Please select the sheet that contains your data:",
-            font=font(10), fg=C['text_secondary'], bg=C['bg_base'],
-        ).pack(anchor=tk.W, pady=(2, 10))
+            text="This workbook has more than one sheet. Choose the one that holds your data.",
+            font=font(10), fg=C['text_secondary'], bg=C['bg_elevated'],
+        ).pack(anchor=tk.W, pady=(4, 16))
 
         combo = ttk.Combobox(inner, values=sheet_names, state='readonly',
                              font=font(11), width=36)
@@ -3139,8 +3749,8 @@ class BulkPDFGenerator:
             # management at call time; it is not a forward reference.
             tk.Label(inner,
                 text='"Data Entry" is the sheet this app created for your data.',
-                font=font(9), fg=C['text_tertiary'], bg=C['bg_base'],
-            ).pack(anchor=tk.W, pady=(6, 0), after=combo)
+                font=font(10), fg=C['text_secondary'], bg=C['bg_elevated'],
+            ).pack(anchor=tk.W, pady=(8, 0), after=combo)
 
         # Defer grab_set so the window is fully realised by AppKit (macOS crash fix).
         # Re-focus the combobox after grab — grab_set resets focus on macOS Tahoe.
@@ -3150,8 +3760,8 @@ class BulkPDFGenerator:
         dialog.after(50, _grab_and_focus)
 
         # Buttons
-        btn_row = tk.Frame(inner, bg=C['bg_base'])
-        btn_row.pack(anchor=tk.E, pady=(14, 0))
+        btn_row = tk.Frame(inner, bg=C['bg_elevated'])
+        btn_row.pack(anchor=tk.E, pady=(SPACE_XL, 0))
 
         def on_ok():
             result['choice'] = combo.get()
@@ -3164,8 +3774,16 @@ class BulkPDFGenerator:
         ttk.Button(btn_row, text="Load this sheet", bootstyle='primary',
                    command=on_ok).pack(side=tk.LEFT)
 
-        dialog.bind('<Return>', lambda e: on_ok())
+        def on_return(event):
+            if event.widget.winfo_class() == 'TButton':
+                return None     # the focused button's own Return binding presses it
+            on_ok()
+            return 'break'
+
+        dialog.bind('<Return>', on_return)
+        dialog.bind('<KP_Enter>', on_return)
         dialog.bind('<Escape>', lambda e: on_cancel())
+        dialog.protocol('WM_DELETE_WINDOW', on_cancel)
 
         # Size from the content and centre over the main window. A fixed
         # 440x210 pushed the buttons against the edge at 125%/150% scaling.
@@ -3323,6 +3941,8 @@ class BulkPDFGenerator:
 
             self._refresh_tab2_mappings()
             self._show_load_summary_tab3()
+            self._loaded_key = (pdf_path, excel_path)
+            self._remember_paths()
 
         except data_loading.SpreadsheetError as e:
             # A plain sentence written for the teacher; it holds none of the
@@ -3340,7 +3960,7 @@ class BulkPDFGenerator:
         """Main thread: say "Reading...", switch the buttons off, start the worker."""
         self._load_token += 1
         self._loading = True
-        name = os.path.basename(excel_path)
+        name = elide(os.path.basename(excel_path), 60)
         self._set_strip_tab3('info', f"Reading {name}...")
         self._set_status_bar(f"Reading {name}...")
         if hasattr(self, 'load_btn_tab3'):
@@ -3561,8 +4181,9 @@ class BulkPDFGenerator:
         # Coloured line by line: the "all good" line is green and anything
         # to check is amber, whatever else is in the box.
         note_count = 0
+        blank_count = 0
 
-        # Warn about PDF fields that have no mapping — they are left blank.
+        # Say which PDF fields have no mapping — they are left blank.
         # (Auto-Map has already run by this point, so anything still unmapped
         # matched no column by name, or was cleared on purpose in Tab 2.)
         if self.analyzed_fields and self.df is not None:
@@ -3572,17 +4193,19 @@ class BulkPDFGenerator:
                 and f.field_type not in ('Signature', 'Button')
             ]
             if silent_blanks:
-                names = ", ".join(f.field_name for f in silent_blanks[:5])
+                names = ", ".join(elide(f.field_name, 40) for f in silent_blanks[:5])
                 if len(silent_blanks) > 5:
                     names += f" (+{len(silent_blanks) - 5} more)"
+                one = len(silent_blanks) == 1
                 mapping_note = (
-                    f"\n\nCheck: {len(silent_blanks)} field(s) have no mapping and "
-                    f"will be left blank:\n{names}\n"
-                    f"Go to Tab 2 to map them."
+                    f"\n\n{len(silent_blanks)} {'field has' if one else 'fields have'} no "
+                    f"column and will be left blank on the PDF:\n{names}\n"
+                    f"To fill {'it' if one else 'them'}, choose a column on the Map Fields tab."
                 )
                 self.validation_text_tab3.config(state=tk.NORMAL)
-                self.validation_text_tab3.insert(tk.END, mapping_note, 'check')
+                self.validation_text_tab3.insert(tk.END, mapping_note, 'note')
                 note_count += 1
+                blank_count = len(silent_blanks)
 
         # ── Template / PDF drift ──────────────────────────────────────────
         notes = []
@@ -3594,7 +4217,7 @@ class BulkPDFGenerator:
                 f"\n\nCheck: The PDF selected here is not the one you analysed.\n"
                 f"Analysed: {os.path.basename(analysed)}\n"
                 f"Selected: {os.path.basename(current_pdf)}\n"
-                f"Re-analyse on Tab 1, or the fields may not fill."
+                f"Analyse it again on the Analyse Form tab, or the fields may not fill."
             )
 
         missing = self.find_missing_fields(
@@ -3605,8 +4228,8 @@ class BulkPDFGenerator:
                 shown += f" (+{len(missing) - 5} more)"
             notes.append(
                 f"\n\nCheck: {len(missing)} field(s) from your template no longer exist "
-                f"in this PDF — they will be blank:\n{shown}\n"
-                f"Re-analyse the PDF on Tab 1 to fix this."
+                f"in this PDF. They will be blank:\n{shown}\n"
+                f"Analyse the PDF again on the Analyse Form tab to fix this."
             )
 
         dupes = getattr(self, '_duplicate_headers', [])
@@ -3614,7 +4237,7 @@ class BulkPDFGenerator:
             notes.append(
                 f"\n\nCheck: Your spreadsheet has duplicate column headings: "
                 f"{', '.join(dupes)}.\n"
-                f"Only the first of each will be used — rename them so each "
+                f"Only the first of each will be used. Rename them so each "
                 f"heading is unique."
             )
 
@@ -3633,13 +4256,13 @@ class BulkPDFGenerator:
             ]
             if mismatched:
                 shown = ", ".join(
-                    f"{f.field_name} → {f.excel_column}" for f in mismatched[:5])
+                    f"{f.field_name} (column {f.excel_column})" for f in mismatched[:5])
                 if len(mismatched) > 5:
                     shown += f" (+{len(mismatched) - 5} more)"
                 notes.append(
                     f"\n\nCheck: {len(mismatched)} field(s) are mapped to a column "
-                    f"that isn't in this spreadsheet — they will be blank:\n{shown}\n"
-                    f"Fix the mapping on Tab 2, or use a spreadsheet with those columns."
+                    f"that isn't in this spreadsheet. They will be blank:\n{shown}\n"
+                    f"Fix the match on the Map Fields tab, or use a spreadsheet with those columns."
                 )
 
         if notes:
@@ -3649,6 +4272,7 @@ class BulkPDFGenerator:
             note_count += len(notes)
 
         self._validation_notes = note_count
+        self._blank_fields_noted = blank_count
         self.validation_text_tab3.config(state=tk.DISABLED)
 
     def show_preview_tab3(self):
@@ -3721,11 +4345,13 @@ class BulkPDFGenerator:
         self._load_counts = (total, valid_count, warning_count)
         # The count of rows ready, with problems and to check is in the strip
         # and under Validation; this line only says what the list holds.
-        summary = f"{total} {'record' if total == 1 else 'records'} in this spreadsheet."
+        summary = f"{total} {'row' if total == 1 else 'rows'} in this spreadsheet."
         if warning_count:
             summary += (f" {warning_count} {'has' if warning_count == 1 else 'have'} a blank "
                         "identifier, shown as Missing.")
         self.summary_label_tab3.config(text=summary)
+        if hasattr(self, 'rows_empty_note'):
+            self.rows_empty_note.show(total == 0)
 
         self.update_selection_count_tab3()
 
@@ -3790,18 +4416,37 @@ class BulkPDFGenerator:
 
     def toggle_selection_tab3(self, event):
         """Toggle selection in Tab 3."""
-        item = self.tree_tab3.identify_row(event.y)
-        if item and item in self.selected_rows:
-            # Toggle the selection
-            self.selected_rows[item]['selected'] = not self.selected_rows[item]['selected']
+        self._toggle_rows_tab3([self.tree_tab3.identify_row(event.y)])
 
-            # Update the checkbox display
+    def toggle_focused_rows_tab3(self, _event=None):
+        """Space in the record list: tick or untick the highlighted rows."""
+        tree = self.tree_tab3
+        rows = list(tree.selection()) or [tree.focus()]
+        self._toggle_rows_tab3(rows)
+        return 'break'
+
+    def _tree_focus_in_tab3(self, _event=None):
+        """Tab into the list lands on a row, so the arrow keys and Space work."""
+        tree = self.tree_tab3
+        if tree.focus() or not tree.get_children():
+            return
+        first = tree.get_children()[0]
+        tree.focus(first)
+        tree.selection_set(first)
+
+    def _toggle_rows_tab3(self, items):
+        """Flip "Include" for the given rows; several rows all go the same way."""
+        items = [item for item in items if item and item in self.selected_rows]
+        if not items:
+            return
+        include = not self.selected_rows[items[0]]['selected']
+        for item in items:
+            self.selected_rows[item]['selected'] = include
             current_values = list(self.tree_tab3.item(item, 'values'))
-            current_values[0] = 'Yes' if self.selected_rows[item]['selected'] else ''
+            current_values[0] = 'Yes' if include else ''
             self.tree_tab3.item(item, values=current_values)
-
-            self.update_selection_count_tab3()
-            self._schedule_recheck_tab3()
+        self.update_selection_count_tab3()
+        self._schedule_recheck_tab3()
 
     def _bulk_update_treeview(self, tree, apply_fn):
         """Detach tree during a bulk item mutation to avoid per-row redraws.
@@ -3862,11 +4507,11 @@ class BulkPDFGenerator:
         # clicking a row, Select All or Deselect All mid-batch used to switch
         # it back on, and a second click then wrote every file twice.
         if selected == 0:
-            text = "Generate PDFs (none selected)"
+            text = "Generate PDFs (no rows selected)"
         elif selected == 1:
-            text = "Generate PDF for 1 Record"
+            text = "Generate 1 PDF"
         else:
-            text = f"Generate PDFs for {selected} Records"
+            text = f"Generate {selected} PDFs"
         ready = selected > 0 and not self._generating and not self._loading
         self.generate_btn_tab3.config(text=text, state=tk.NORMAL if ready else tk.DISABLED)
 
@@ -3963,7 +4608,7 @@ class BulkPDFGenerator:
         self._show_run_controls_tab3(True)
         noun = "PDF" if selected_count == 1 else "PDFs"
         self._set_strip_tab3('info', f"Creating {selected_count} {noun}...")
-        self.update_status(f"Generating PDFs for {selected_count} records...", 'info')
+        self.update_status(f"Creating {selected_count} {'PDF' if selected_count == 1 else 'PDFs'}...", 'info')
 
         # Start generation in background thread with snapshot
         thread = threading.Thread(target=self.run_generation_tab3, args=(ctx,))
@@ -4310,7 +4955,11 @@ class BulkPDFGenerator:
                 kind = 'warning'
         self._set_strip_tab3(kind, summary)
 
-        detail_lines = [f"Output folder: {output_folder}"]
+        # The folder's name only: a full path filled the line with slashes.
+        # The whole path is on the Open Output Folder button (hover or focus).
+        folder_name = os.path.basename(str(output_folder).rstrip('/\\')) or str(output_folder)
+        detail_lines = [f"Saved in the folder {elide(folder_name)}."]
+        self._remember_paths(output_dir=self.output_dir_path.get().strip())
         if run_files['summary']:
             detail_lines.append("A summary of this run was saved as "
                                 f"{os.path.basename(run_files['summary'])}.")
@@ -4349,10 +4998,10 @@ class BulkPDFGenerator:
                 f"Stopped: {success_count} of {stopped_of} PDFs created", 'warning')
         elif warning_details:
             self.update_status(
-                f"Generation complete — {len(warning_details)} value(s) to check",
+                f"Finished: {len(warning_details)} to check",
                 'warning')
         else:
-            self.update_status("Generation complete!", 'success')
+            self.update_status("Finished: every PDF was created", 'success')
 
 
 def main():

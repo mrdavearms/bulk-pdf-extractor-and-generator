@@ -5,11 +5,67 @@ Moved unchanged from pdf_generator.py, which still re-exports every name.
 
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 import ttkbootstrap as ttk
 from datetime import datetime
 
 from generation import _guess_data_type
-from theme import COLORS, font
+from theme import (
+    COLORS, font, FONT_SIZE_SMALL, FONT_SIZE_TITLE,
+    SPACE_XS, SPACE_SM, SPACE_LG, SPACE_XL, SPACE_XXL,
+)
+from widgets import (
+    Tooltip, elide, wrap_to_width, wheel_units, touchpad_delta_y,
+    scroll_canvas_pixels, scroll_into_view,
+)
+
+
+def _text_width(chars):
+    """The width in pixels of about that many characters of small text."""
+    return tkfont.Font(font=font(FONT_SIZE_SMALL)).measure('n') * chars
+
+
+def _dialog_heading(dialog, title, explanation):
+    """The top of every dialog: a title and one or two plain sentences."""
+    C = COLORS
+    tk.Label(dialog, text=title, font=font(FONT_SIZE_TITLE, 'bold'),
+             fg=C['text_primary'], bg=C['bg_elevated'],
+             anchor=tk.W).pack(fill=tk.X, padx=SPACE_XL, pady=(SPACE_XL, SPACE_XS))
+    # Starts at a comfortable line length, so a dialog sized from its
+    # content is not as wide as its longest sentence; then follows the width.
+    wrap_to_width(tk.Label(
+        dialog, text=explanation, font=font(FONT_SIZE_SMALL),
+        fg=C['text_secondary'], bg=C['bg_elevated'], wraplength=_text_width(56),
+        anchor=tk.W, justify=tk.LEFT)).pack(fill=tk.X, padx=SPACE_XL, pady=(0, SPACE_LG))
+
+
+def _dialog_buttons(dialog, quiet_text, quiet_command, main_text, main_command):
+    """The foot of every dialog: the quiet choice, then the filled one, on the right.
+
+    Return presses the filled button (unless another button has the focus),
+    Escape and the window's close button the quiet one.
+    """
+    row = tk.Frame(dialog, bg=COLORS['bg_elevated'])
+    row.pack(side=tk.BOTTOM, fill=tk.X, padx=SPACE_XL, pady=(SPACE_SM, SPACE_XL))
+    main = ttk.Button(row, text=main_text, command=main_command, bootstyle='primary')
+    main.pack(side=tk.RIGHT)
+    quiet = ttk.Button(row, text=quiet_text, command=quiet_command,
+                       bootstyle='outline-primary')
+    quiet.pack(side=tk.RIGHT, padx=(0, SPACE_SM))
+    # Tab reaches the filled button last, as it reads; it was made first.
+    quiet.lower(main)
+
+    def on_return(event):
+        if event.widget.winfo_class() == 'TButton':
+            return None     # the focused button's own Return binding presses it
+        main_command()
+        return 'break'
+
+    dialog.bind('<Return>', on_return)
+    dialog.bind('<KP_Enter>', on_return)
+    dialog.bind('<Escape>', lambda e: quiet_command())
+    dialog.protocol('WM_DELETE_WINDOW', quiet_command)
+    return quiet, main
 
 
 class _SaysProblemsInline:
@@ -28,11 +84,11 @@ class _SaysProblemsInline:
 
 
 class SchoolSetupDialog(_SaysProblemsInline, tk.Toplevel):
-    """One-time dialog to capture school name and academic year."""
+    """The school name and year, opened from the header's school link."""
 
     def __init__(self, parent, current_name: str = "", current_year: str = ""):
         super().__init__(parent)
-        self.title("School Setup")
+        self.title("School details")
         self.configure(bg=COLORS['bg_elevated'])
         self.resizable(False, False)
         self.transient(parent)
@@ -41,86 +97,54 @@ class SchoolSetupDialog(_SaysProblemsInline, tk.Toplevel):
         self.result_year = None
         C = COLORS
 
-        # Title
-        tk.Label(
-            self,
-            text="School Details",
-            font=font(18, 'bold'),
-            fg=C['text_primary'],
-            bg=C['bg_elevated'],
-        ).pack(pady=(30, 4))
-
-        tk.Label(
-            self,
-            text="These details are used in generated PDF filenames\n"
-                 "and are saved so you only need to enter them once.",
-            font=font(10),
-            fg=C['text_secondary'],
-            bg=C['bg_elevated'],
-            justify=tk.CENTER,
-        ).pack(pady=(0, 20))
+        _dialog_heading(self, "School details",
+                        "Used in the names of the PDF files. Saved on this computer, "
+                        "so you only enter them once.")
 
         # Form area
         form = tk.Frame(self, bg=C['bg_elevated'])
-        form.pack(padx=40, fill=tk.X)
+        form.pack(padx=SPACE_XL, fill=tk.X)
 
         # School name
         tk.Label(
             form,
-            text="School Name",
-            font=font(10, 'bold'),
+            text="School name",
+            font=font(FONT_SIZE_SMALL, 'bold'),
             fg=C['text_primary'],
             bg=C['bg_elevated'],
             anchor=tk.W,
-        ).pack(fill=tk.X, pady=(0, 4))
+        ).pack(fill=tk.X, pady=(0, SPACE_XS))
 
         self.name_var = tk.StringVar(value=current_name)
         name_entry = ttk.Entry(form, textvariable=self.name_var, width=45)
-        name_entry.pack(fill=tk.X, pady=(0, 4))
+        name_entry.pack(fill=tk.X, pady=(0, SPACE_LG))
         name_entry.focus_set()
-
-        tk.Label(
-            form,
-            text='e.g. "Wangaratta High School"',
-            font=font(9),
-            fg=C['text_tertiary'],
-            bg=C['bg_elevated'],
-            anchor=tk.W,
-        ).pack(fill=tk.X, pady=(0, 16))
 
         # Academic year
         tk.Label(
             form,
-            text="Academic Year",
-            font=font(10, 'bold'),
+            text="Year",
+            font=font(FONT_SIZE_SMALL, 'bold'),
             fg=C['text_primary'],
             bg=C['bg_elevated'],
             anchor=tk.W,
-        ).pack(fill=tk.X, pady=(0, 4))
+        ).pack(fill=tk.X, pady=(0, SPACE_XS))
 
         # Default to current year if not provided
         if not current_year:
             current_year = str(datetime.now().year)
         self.year_var = tk.StringVar(value=current_year)
         year_entry = ttk.Entry(form, textvariable=self.year_var, width=10)
-        year_entry.pack(anchor=tk.W, pady=(0, 8))
+        year_entry.pack(anchor=tk.W, pady=(0, SPACE_SM))
         self._name_entry, self._year_entry = name_entry, year_entry
 
         # What to fix, when Save is pressed with something missing.
         self.problem_label = tk.Label(
-            self, text="", font=font(10), fg=C['error'], bg=C['bg_elevated'])
-        self.problem_label.pack(fill=tk.X, padx=40)
+            self, text="", font=font(FONT_SIZE_SMALL), fg=C['error'], bg=C['bg_elevated'],
+            anchor=tk.W, justify=tk.LEFT, wraplength=_text_width(56))
+        wrap_to_width(self.problem_label).pack(fill=tk.X, padx=SPACE_XL)
 
-        # Save button
-        ttk.Button(
-            self,
-            text="Save",
-            command=self.on_save,
-            bootstyle='primary',
-        ).pack(pady=(8, 25))
-
-        # Bind Enter key
-        self.bind('<Return>', lambda e: self.on_save())
+        _dialog_buttons(self, "Cancel", self.on_cancel, "Save", self.on_save)
 
         # Defer geometry calculation + grab to avoid flushing AppKit layout queue.
         # Consolidated into a single after() to avoid timer ordering issues.
@@ -137,6 +161,12 @@ class SchoolSetupDialog(_SaysProblemsInline, tk.Toplevel):
             self.grab_set()
             name_entry.focus_set()
         self.after(10, _position_and_show)
+
+    def on_cancel(self):
+        """Cancel, Escape or the window's close button: nothing changes."""
+        self.result_name = None
+        self.result_year = None
+        self.destroy()
 
     def on_save(self):
         name = self.name_var.get().strip()
@@ -161,95 +191,47 @@ class TemplateNameDialog(_SaysProblemsInline, tk.Toplevel):
 
     def __init__(self, parent, suggested_name: str):
         super().__init__(parent)
-        self.title("Template Name")
-        self.geometry("520x280")
+        self.title("Template name")
         self.configure(bg=COLORS['bg_elevated'])
+        self.resizable(False, False)
         self.transient(parent)
 
         self.result = None
         C = COLORS
 
-        # Title
-        tk.Label(
-            self,
-            text="Template Name",
-            font=font(16, 'bold'),
-            fg=C['text_primary'],
-            bg=C['bg_elevated'],
-        ).pack(pady=(20, 5))
-
-        tk.Label(
-            self,
-            text="This configuration will be saved for reuse.",
-            font=font(10),
-            fg=C['text_secondary'],
-            bg=C['bg_elevated'],
-        ).pack(pady=(0, 15))
+        _dialog_heading(self, "Name this template",
+                        "The form's fields and your matches are saved under this name, "
+                        "so you can use them again.")
 
         # Name entry
         name_frame = tk.Frame(self, bg=C['bg_elevated'])
-        name_frame.pack(pady=10, padx=40, fill=tk.X)
+        name_frame.pack(padx=SPACE_XL, fill=tk.X)
 
-        tk.Label(name_frame, text="Template Name:",
-                 font=font(11), fg=C['text_primary'],
-                 bg=C['bg_elevated']).pack(anchor=tk.W, pady=(0, 5))
+        tk.Label(name_frame, text="Template name",
+                 font=font(FONT_SIZE_SMALL, 'bold'), fg=C['text_primary'],
+                 bg=C['bg_elevated']).pack(anchor=tk.W, pady=(0, SPACE_XS))
 
         self.name_var = tk.StringVar(value=suggested_name)
         name_entry = ttk.Entry(name_frame, textvariable=self.name_var, width=50)
         name_entry.pack(fill=tk.X)
         name_entry.focus_set()
 
-        # Auto-generated info
         tk.Label(
             name_frame,
-            text="Auto-generated from the PDF filename. Edit above to customise.",
-            font=font(9),
-            fg=C['text_tertiary'],
+            text="Suggested from the PDF's file name. Change it if you like.",
+            font=font(FONT_SIZE_SMALL),
+            fg=C['text_secondary'],
             bg=C['bg_elevated'],
-        ).pack(anchor=tk.W, pady=(5, 10))
+        ).pack(anchor=tk.W, pady=(SPACE_XS, SPACE_SM))
 
-        # Naming option
-        self.naming_var = tk.StringVar(value="custom")
-
-        ttk.Radiobutton(
-            name_frame,
-            text="Use PDF filename (auto-clean)",
-            variable=self.naming_var,
-            value="auto",
-            style='Elevated.TRadiobutton',
-        ).pack(anchor=tk.W, pady=2)
-
-        ttk.Radiobutton(
-            name_frame,
-            text="Custom name (editable above)",
-            variable=self.naming_var,
-            value="custom",
-            style='Elevated.TRadiobutton',
-        ).pack(anchor=tk.W, pady=2)
-
-        # What to fix, when Analyze is pressed with no name.
+        # What to fix, when Analyse is pressed with no name.
         self.problem_label = tk.Label(
-            self, text="", font=font(10), fg=C['error'], bg=C['bg_elevated'])
-        self.problem_label.pack(fill=tk.X, padx=40, pady=(8, 0))
+            self, text="", font=font(FONT_SIZE_SMALL), fg=C['error'], bg=C['bg_elevated'],
+            anchor=tk.W, justify=tk.LEFT, wraplength=_text_width(56))
+        wrap_to_width(self.problem_label).pack(fill=tk.X, padx=SPACE_XL)
         self._name_entry = name_entry
 
-        # Buttons
-        button_frame = tk.Frame(self, bg=C['bg_elevated'])
-        button_frame.pack(pady=(8, 20), fill=tk.X, padx=40)
-
-        ttk.Button(
-            button_frame,
-            text="Cancel",
-            command=self.on_cancel,
-            bootstyle='outline-primary',
-        ).pack(side=tk.LEFT)
-
-        ttk.Button(
-            button_frame,
-            text="Analyze",
-            command=self.on_save,
-            bootstyle='primary',
-        ).pack(side=tk.RIGHT)
+        _dialog_buttons(self, "Cancel", self.on_cancel, "Analyse", self.on_save)
 
         # Defer geometry + grab to avoid flushing AppKit layout queue
         def _position_and_show():
@@ -269,7 +251,7 @@ class TemplateNameDialog(_SaysProblemsInline, tk.Toplevel):
     def on_save(self):
         self.result = self.name_var.get().strip()
         if not self.result:
-            self._show_problem("Enter a name for this template, then press Analyze.")
+            self._show_problem("Enter a name for this template, then press Analyse.")
             if hasattr(self, '_name_entry'):
                 self._name_entry.focus_set()
             return
@@ -310,7 +292,7 @@ class FieldTypeAuditDialog(_SaysProblemsInline, tk.Toplevel):
 
     def __init__(self, parent, fields: list, preconfigured: set = None):
         super().__init__(parent)
-        self.title("Review Field Types")
+        self.title("Review field types")
         self.configure(bg=COLORS['bg_elevated'])
         self.transient(parent)
 
@@ -319,32 +301,28 @@ class FieldTypeAuditDialog(_SaysProblemsInline, tk.Toplevel):
         self.result = None  # Will be list of dicts on OK
         C = COLORS
 
-        # Title
-        tk.Label(
-            self,
-            text="Review Field Types",
-            font=font(16, 'bold'),
-            fg=C['text_primary'],
-            bg=C['bg_elevated'],
-        ).pack(pady=(20, 5))
+        _dialog_heading(self, "Review field types",
+                        "Check how each field will be filled. A Text-Combed field has one "
+                        "box per letter and needs its number of boxes.")
 
-        tk.Label(
-            self,
-            text="Set each field's type and data format.\n"
-                 "Text-Combed fields require a character length.",
-            font=font(10),
-            fg=C['text_secondary'],
-            bg=C['bg_elevated'],
-            justify=tk.CENTER,
-        ).pack(pady=(0, 15))
+        # What to fix and the buttons are packed first, from the bottom, so
+        # a long list never pushes them out of the window.
+        _dialog_buttons(self, "Skip: keep these types", self.on_skip, "Apply", self.on_apply)
+
+        # What to fix, when Apply is pressed with a length missing.
+        self.problem_label = tk.Label(
+            self, text="", font=font(FONT_SIZE_SMALL), fg=C['error'], bg=C['bg_elevated'],
+            anchor=tk.W, justify=tk.LEFT, wraplength=_text_width(56))
+        wrap_to_width(self.problem_label).pack(side=tk.BOTTOM, fill=tk.X, padx=SPACE_XL)
 
         # Scrollable frame for field list
-        list_outer = tk.Frame(self, bg=C['bg_elevated'])
-        list_outer.pack(fill=tk.BOTH, expand=True, padx=30, pady=(0, 10))
+        list_outer = tk.Frame(self, bg=C['border_subtle'], padx=1, pady=1)
+        list_outer.pack(fill=tk.BOTH, expand=True, padx=SPACE_XL, pady=(0, SPACE_SM))
 
         canvas = tk.Canvas(list_outer, bg=C['bg_surface'], highlightthickness=0)
         scrollbar = ttk.Scrollbar(list_outer, orient=tk.VERTICAL, command=canvas.yview)
         self.inner_frame = tk.Frame(canvas, bg=C['bg_surface'])
+        self._canvas = canvas
 
         # Debounced <Configure> (same pattern as ScrollableFrame)
         self._config_pending = False
@@ -357,46 +335,80 @@ class FieldTypeAuditDialog(_SaysProblemsInline, tk.Toplevel):
             canvas.configure(scrollregion=canvas.bbox('all'))
         self.inner_frame.bind('<Configure>', _on_configure)
 
-        canvas.create_window((0, 0), window=self.inner_frame, anchor=tk.NW)
+        window_id = canvas.create_window((0, 0), window=self.inner_frame, anchor=tk.NW)
         canvas.configure(yscrollcommand=scrollbar.set)
+        # The rows fill the width of the list.
+        canvas.bind('<Configure>', lambda e: canvas.itemconfigure(
+            window_id, width=max(e.width, self.inner_frame.winfo_reqwidth())))
 
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Mousewheel scrolling — bind on canvas only with Enter/Leave scoping
-        # (replaces per-widget binding which created ~250 bindings)
+        # Mousewheel scrolling: one binding on the dialog, switched on while
+        # the pointer is over the list (<Enter>/<Leave> on the canvas), so it
+        # works over the rows' labels and boxes as well as bare background.
+        # (Per-widget bindings created ~250 of them.)
+        self._wheel_over_list = False
+
+        def _pointer_over_list(event):
+            try:
+                w = self.winfo_containing(event.x_root, event.y_root)
+            except (tk.TclError, KeyError):
+                return False
+            while w is not None:
+                if w is list_outer:
+                    return True
+                w = w.master
+            return False
+
+        def _on_enter(event=None):
+            self._wheel_over_list = True
+
+        def _on_leave(event):
+            # Moving onto a row inside the list also "leaves" the canvas.
+            self._wheel_over_list = _pointer_over_list(event)
+
         def _on_mousewheel(event):
-            if sys.platform == 'darwin':
-                canvas.yview_scroll(int(-1 * event.delta), 'units')
-            elif sys.platform == 'linux':
-                direction = -1 if event.num == 4 else 1
-                canvas.yview_scroll(direction * 3, 'units')
-            else:
-                canvas.yview_scroll(int(-1 * (event.delta / 120)), 'units')
+            if self._wheel_over_list:
+                first, last = canvas.yview()
+                if first > 0.0 or last < 1.0:
+                    canvas.yview_scroll(wheel_units(event), 'units')
+            return 'break'
 
-        def _bind_scroll(event=None):
-            canvas.bind('<MouseWheel>', _on_mousewheel)
-            if sys.platform == 'linux':
-                canvas.bind('<Button-4>', _on_mousewheel)
-                canvas.bind('<Button-5>', _on_mousewheel)
+        def _on_touchpad(event):
+            if self._wheel_over_list:
+                scroll_canvas_pixels(canvas, -touchpad_delta_y(event))
+            return 'break'
 
-        def _unbind_scroll(event=None):
-            canvas.unbind('<MouseWheel>')
-            if sys.platform == 'linux':
-                canvas.unbind('<Button-4>')
-                canvas.unbind('<Button-5>')
+        canvas.bind('<Enter>', _on_enter)
+        canvas.bind('<Leave>', _on_leave)
+        if sys.platform == 'linux':
+            self.bind('<Button-4>', _on_mousewheel)
+            self.bind('<Button-5>', _on_mousewheel)
+        else:
+            self.bind('<MouseWheel>', _on_mousewheel)
+            try:
+                self.bind('<TouchpadScroll>', _on_touchpad)   # Tk 9 trackpads
+            except tk.TclError:
+                pass
 
-        canvas.bind('<Enter>', _bind_scroll)
-        canvas.bind('<Leave>', _unbind_scroll)
+        def _follow_focus(event):
+            # Tab to a row below the fold and the list follows.
+            canvas.after_idle(lambda: event.widget.winfo_exists() and scroll_into_view(
+                canvas, self.inner_frame, event.widget))
 
-        # Header row
-        hdr = tk.Frame(self.inner_frame, bg=C['bg_surface'])
-        hdr.pack(fill=tk.X, padx=5, pady=(5, 2))
-        for hdr_text, hdr_w in [("Field Name", 26), ("Field Type", 14), ("Data Type", 16), ("Length", 8)]:
-            lbl = tk.Label(hdr, text=hdr_text, font=font(10, 'bold'),
-                           fg=C['text_primary'], bg=C['bg_surface'], width=hdr_w,
-                           anchor=tk.W)
-            lbl.pack(side=tk.LEFT)
+        # One grid for the heading row and every field, so each heading sits
+        # over its column whatever is in it.
+        grid = self.inner_frame
+        grid.columnconfigure(0, weight=1)
+        self._name_slack = 0     # how much wider the longest field name is than its column
+        for column, hdr_text in enumerate(("Field name", "Kind of field", "Filled as", "Boxes")):
+            tk.Label(grid, text=hdr_text, font=font(FONT_SIZE_SMALL, 'bold'),
+                     fg=C['text_secondary'], bg=C['bg_surface'],
+                     anchor=tk.W).grid(row=0, column=column, sticky=tk.EW,
+                                       padx=SPACE_SM, pady=(SPACE_SM, SPACE_XS))
+        tk.Frame(grid, bg=C['border_subtle'], height=1).grid(
+            row=1, column=0, columnspan=4, sticky=tk.EW)
 
         # Field rows
         self.combo_vars = []       # Data type combobox StringVars
@@ -404,32 +416,39 @@ class FieldTypeAuditDialog(_SaysProblemsInline, tk.Toplevel):
         self.length_entries = []   # Length (Entry widget, StringVar) tuples
 
         for i, field in enumerate(fields):
-            bg = C['bg_surface'] if i % 2 == 0 else C['bg_elevated']
-            row = tk.Frame(self.inner_frame, bg=bg)
-            row.pack(fill=tk.X, padx=5, pady=1)
+            grid_row = i + 2
 
-            # Column 1: Field Name
-            lbl_name = tk.Label(row, text=field.field_name, font=font(10),
-                                fg=C['text_primary'], bg=bg, width=26,
+            # Column 1: Field Name (a long one is shortened; hover for all of it)
+            lbl_name = tk.Label(grid, text=elide(field.field_name, 34), font=font(FONT_SIZE_SMALL),
+                                fg=C['text_primary'], bg=C['bg_surface'],
                                 anchor=tk.W)
-            lbl_name.pack(side=tk.LEFT)
+            # Its column asks for 20 characters and takes whatever more the
+            # dialog has, so at large text the other columns are never cut off.
+            natural = lbl_name.winfo_reqwidth()
+            lbl_name.configure(width=20)
+            self._name_slack = max(self._name_slack, natural - lbl_name.winfo_reqwidth())
+            lbl_name.grid(row=grid_row, column=0, sticky=tk.EW, padx=SPACE_SM, pady=SPACE_XS)
+            if len(field.field_name) > 34:
+                Tooltip(lbl_name, field.field_name)
 
             # Column 2: Field Type (editable for Text types, read-only for others)
             if field.field_type in self._EDITABLE_FIELD_TYPES:
                 ftype_var = tk.StringVar(value=field.field_type)
-                ftype_combo = ttk.Combobox(row, textvariable=ftype_var,
+                ftype_combo = ttk.Combobox(grid, textvariable=ftype_var,
                                             values=self.FIELD_TYPE_OPTIONS,
                                             state='readonly', width=14)
-                ftype_combo.pack(side=tk.LEFT, padx=(2, 0))
+                ftype_combo.grid(row=grid_row, column=1, sticky=tk.W, padx=SPACE_SM, pady=SPACE_XS)
                 # Bind change handler (closure over index)
                 ftype_combo.bind('<<ComboboxSelected>>',
                                  lambda e, idx=i: self._on_field_type_changed(idx))
+                ftype_combo.bind('<FocusIn>', _follow_focus, add='+')
             else:
                 ftype_var = tk.StringVar(value=field.field_type)
-                lbl_ftype = tk.Label(row, text=_field_type_detail(field), font=font(10),
-                                     fg=C['text_secondary'], bg=bg, width=28,
+                lbl_ftype = tk.Label(grid, text=elide(_field_type_detail(field), 30),
+                                     font=font(FONT_SIZE_SMALL),
+                                     fg=C['text_secondary'], bg=C['bg_surface'],
                                      anchor=tk.W)
-                lbl_ftype.pack(side=tk.LEFT, padx=(2, 0))
+                lbl_ftype.grid(row=grid_row, column=1, sticky=tk.W, padx=SPACE_SM, pady=SPACE_XS)
             self.ftype_vars.append(ftype_var)
 
             # Column 3: Data Type
@@ -440,43 +459,34 @@ class FieldTypeAuditDialog(_SaysProblemsInline, tk.Toplevel):
             else:
                 default_type = _guess_data_type(field.field_name)
             dtype_var = tk.StringVar(value=self._VALUE_TO_LABEL.get(default_type, 'Text'))
-            combo = ttk.Combobox(row, textvariable=dtype_var,
+            combo = ttk.Combobox(grid, textvariable=dtype_var,
                                  values=self.DATA_TYPE_OPTIONS,
                                  state='readonly', width=16)
-            combo.pack(side=tk.LEFT, padx=(5, 0))
+            combo.grid(row=grid_row, column=2, sticky=tk.W, padx=SPACE_SM, pady=SPACE_XS)
+            combo.bind('<FocusIn>', _follow_focus, add='+')
             self.combo_vars.append(dtype_var)
 
             # Column 4: Length (enabled only for Text-Combed)
             length_var = tk.StringVar(value=str(field.length) if field.length else "")
-            length_entry = ttk.Entry(row, textvariable=length_var, width=8)
-            length_entry.pack(side=tk.LEFT, padx=(5, 0))
+            length_entry = ttk.Entry(grid, textvariable=length_var, width=6)
+            length_entry.grid(row=grid_row, column=3, sticky=tk.W, padx=SPACE_SM, pady=SPACE_XS)
+            length_entry.bind('<FocusIn>', _follow_focus, add='+')
             if field.field_type != 'Text-Combed':
                 length_entry.config(state='disabled')
             self.length_entries.append((length_entry, length_var))
-
-        # What to fix, when Apply is pressed with a length missing.
-        self.problem_label = tk.Label(
-            self, text="", font=font(10), fg=C['error'], bg=C['bg_elevated'],
-            anchor=tk.W, justify=tk.LEFT, wraplength=680)
-        self.problem_label.pack(fill=tk.X, padx=30)
-
-        # Buttons
-        btn_frame = tk.Frame(self, bg=C['bg_elevated'])
-        btn_frame.pack(pady=(6, 15), fill=tk.X, padx=30)
-
-        ttk.Button(btn_frame, text="Skip — keep current types",
-                   command=self.on_skip, bootstyle='outline-primary').pack(side=tk.LEFT)
-        ttk.Button(btn_frame, text="Apply",
-                   command=self.on_apply,
-                   bootstyle='primary').pack(side=tk.RIGHT)
 
         # Defer geometry + grab to avoid flushing AppKit layout queue
         _fields_count = len(fields)
         def _position_and_show():
             self.update_idletasks()
-            dialog_w = max(740, self.winfo_reqwidth())
+            # Wide enough for the widest row, never wider than the main window.
+            dialog_w = min(max(640, self.inner_frame.winfo_reqwidth() + self._name_slack
+                               + 2 * SPACE_XL + SPACE_XXL),
+                           max(parent.winfo_width() - SPACE_XL, 480))
             parent_h = parent.winfo_height()
-            dialog_h = min(int(parent_h * 0.85), max(500, 200 + _fields_count * 28))
+            row_h = (self.inner_frame.winfo_reqheight() // (_fields_count + 2)) if _fields_count else 28
+            wanted = self.winfo_reqheight() - canvas.winfo_reqheight() + (_fields_count + 2) * row_h
+            dialog_h = min(int(parent_h * 0.9), max(360, wanted))
             x = parent.winfo_x() + (parent.winfo_width() // 2) - (dialog_w // 2)
             y = parent.winfo_y() + (parent_h // 2) - (dialog_h // 2)
             self.geometry(f"{dialog_w}x{dialog_h}+{x}+{y}")
