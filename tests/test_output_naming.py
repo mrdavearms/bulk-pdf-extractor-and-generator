@@ -146,16 +146,16 @@ class TestFileName:
     def test_row_with_no_identifier_at_all_is_named_by_its_position(self, tmp_path):
         app = _app(tmp_path, [ADA, [np.nan, np.nan, '00456', '9B']])
         _success, folder, _errors, warnings = _generate(app)
-        assert 'Row_2_Camp Form Fixture Valley College 2026.pdf' in _pdf_names(folder)
+        assert 'Row_3_Camp Form Fixture Valley College 2026.pdf' in _pdf_names(folder)
         assert warnings == [
-            'Row_2: no value for Surname, First_Name — check this file before sending it']
+            'Row_3: no value for Surname, First_Name — check this file before sending it']
 
     def test_no_identifier_fields_at_all_names_every_file_by_position(self, tmp_path):
         app = _app(tmp_path, [ADA, MATEO], critical=())
         _success, folder, _errors, warnings = _generate(app)
         assert _pdf_names(folder) == [
-            'Row_1_Camp Form Fixture Valley College 2026.pdf',
             'Row_2_Camp Form Fixture Valley College 2026.pdf',
+            'Row_3_Camp Form Fixture Valley College 2026.pdf',
         ]
         assert warnings == []
 
@@ -164,7 +164,7 @@ class TestFileName:
         app.df.index = [10, 11]
         app.selected_rows = {'I001': {'selected': True, 'index': 11}}
         _success, folder, _errors, _warnings = _generate(app)
-        assert _pdf_names(folder) == ['Row_12_Camp Form Fixture Valley College 2026.pdf']
+        assert _pdf_names(folder) == ['Row_13_Camp Form Fixture Valley College 2026.pdf']
         assert _value(os.path.join(folder, _pdf_names(folder)[0]), 'Surname') == 'Núñez-Fixture'
 
     def test_only_selected_rows_are_generated(self, tmp_path):
@@ -354,8 +354,8 @@ class TestRowFailuresAndTheLog:
             app.logger.removeHandler(handler)
 
         assert records == [
-            'Generation failed for spreadsheet row 1: OSError',
-            'Generation warnings for spreadsheet row 2: 1',
+            'Generation failed for spreadsheet row 2: OSError',
+            'Generation warnings for spreadsheet row 3: 1',
         ]
         text = '\n'.join(records)
         for private in ('Quill', 'Ada', 'Núñez', 'Mateo', '00123', '00456', '9A', '9B',

@@ -3136,7 +3136,7 @@ class BulkPDFGenerator:
 
             if row_warnings:
                 # Use the first dynamic preview column value as row identifier
-                row_label = f'Row {idx+1}'
+                row_label = f'Row {data_loading.excel_row_number(idx)}'
                 if self._preview_columns and self._preview_columns[0].excel_column:
                     first_col = self._preview_columns[0].excel_column.lower()
                     first_val = row_dict.get(first_col, '')
@@ -3305,7 +3305,7 @@ class BulkPDFGenerator:
             status_tag = 'warning_row' if missing else 'success_row'
 
             # Insert with dynamic values
-            values = ('', idx+1) + tuple(dyn_values) + (status,)
+            values = ('', data_loading.excel_row_number(idx)) + tuple(dyn_values) + (status,)
             item_id = self.tree_tab3.insert('', tk.END,
                 values=values,
                 tags=(row_tag, status_tag),
@@ -3558,6 +3558,9 @@ class BulkPDFGenerator:
                     # index but .loc stays correct if the index is ever
                     # non-default — preventing a silent wrong-row fill.
                     row = ctx['df'].loc[idx]
+                    # The row number Excel shows (headings are row 1), so the
+                    # log, the screen and the fallback file name all agree.
+                    excel_row = data_loading.excel_row_number(idx)
                     name_parts, blank_critical, filename = generation.build_output_name(
                         ctx, row, idx, critical)
                     output_path = generation.unique_output_path(
@@ -3582,14 +3585,14 @@ class BulkPDFGenerator:
                         if row_warnings:
                             self.logger.warning(
                                 "Generation warnings for spreadsheet row %s: %d",
-                                idx + 1, len(row_warnings))
+                                excel_row, len(row_warnings))
                     except Exception as e:
-                        row_label = '_'.join(name_parts) if name_parts else f'Row_{idx+1}'
+                        row_label = '_'.join(name_parts) if name_parts else f'Row_{excel_row}'
                         err_str = str(e)
                         error_details.append(f"{row_label}: {err_str}")
                         # Exception text can hold the output path, i.e. the name.
                         self.logger.error("Generation failed for spreadsheet row %s: %s",
-                                          idx + 1, type(e).__name__)
+                                          excel_row, type(e).__name__)
                         status_text = f"Error: {row_label} - {err_str}"
 
                     # Throttled progress: update every 10th record or 200ms
