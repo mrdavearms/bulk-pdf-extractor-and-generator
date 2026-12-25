@@ -7,7 +7,7 @@ import sys
 import tkinter as tk
 import ttkbootstrap as ttk
 
-from theme import COLORS
+from theme import COLORS, STRIP_FRAME, STRIP_LABEL
 
 
 class ScrollableFrame(ttk.Frame):
@@ -128,3 +128,44 @@ class ScrollableFrame(ttk.Frame):
         else:
             # Windows: delta is ±120 per notch
             self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+
+class StatusStrip(ttk.Frame):
+    """One coloured line that says what just happened and what to do next.
+
+    Used in place of a message box, which on macOS can open behind the window
+    and freeze the app. kind is 'success', 'warning', 'error' or 'info' and
+    must match what the words say. A question is asked by passing buttons:
+    two clearly worded choices, never Yes and No.
+    """
+
+    def __init__(self, parent, **kwargs):
+        super().__init__(parent, style=STRIP_FRAME['info'], **kwargs)
+        self.kind, self.text = 'info', ''
+        self.buttons = []
+        self.label = ttk.Label(self, text='', style=STRIP_LABEL['info'],
+                               anchor=tk.W, justify=tk.LEFT, width=1)
+        self.label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        # Wrap to the room there is, so a long sentence is never cut off.
+        self.label.bind(
+            '<Configure>', lambda e: e.widget.configure(wraplength=max(e.width - 24, 100))
+            if str(e.widget.cget('wraplength')) != str(max(e.width - 24, 100)) else None)
+
+    def show(self, kind, text, buttons=(), focus=None):
+        """Show text. buttons is a list of (label, command), drawn left to
+        right at the right-hand end in the quiet outline style; focus is the
+        index of the one the keyboard should land on.
+        """
+        self.kind, self.text = kind, text
+        self.configure(style=STRIP_FRAME[kind])
+        self.label.configure(style=STRIP_LABEL[kind], text=text)
+        for button in self.buttons:
+            button.destroy()
+        self.buttons = []
+        for label, command in reversed(list(buttons)):
+            button = ttk.Button(self, text=label, command=command,
+                                bootstyle='outline-primary')
+            button.pack(side=tk.RIGHT, padx=(4, 8), pady=4)
+            self.buttons.insert(0, button)
+        if focus is not None and self.buttons:
+            self.buttons[focus].focus_set()
