@@ -115,3 +115,20 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   owns `pdf_generator.py` now.
 - OPEN: row numbers in file names (`Row_2_...`) and in `app.log` still count from 1, not from Excel's
   row number. See DECISIONS.
+
+## Stage 2, stream C and stream D part 2 modules DONE, merged 25 December 2026; wiring owed
+
+- Branch `worktree-agent-a1d297e3c5128e76a` (07b06c2) merged. `pytest tests/ -q`: 821 passed, 122
+  subtests passed. `verify_e2e: PASSED`. The coordinator read all of `diagnostics.py` and the whole
+  change to `updates.py`.
+- C1: a damaged `settings.json` keeps its good values and the original is copied to `.bad`; a file
+  that cannot be read right now gives defaults and blocks saving for the session. C4: five new
+  settings fields, written only when they differ from the default, so a v2.19 file stays byte-shaped
+  as before. C2: logging set-up never raises. C3: `diagnostics.py` logs type names and
+  `file.py:line in function` only. D1: the update link is built by the app from a checked tag; the
+  manifest's own link is compared and never used. D2: `update_check_enabled` off switch.
+- NOT YET LIVE: `pdf_generator.py` does not call any of it until the 13 wiring blocks in
+  `docs/excellence/wiring/C.md` are applied (after S1 merges). D1 is live now, because the app already
+  calls `check_for_update`.
+- One test skips in CI by design: the check that the embedded v2.19 class text matches the v2.19 tag
+  (CI clones without tags). It runs locally.
