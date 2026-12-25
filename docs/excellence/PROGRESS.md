@@ -207,3 +207,11 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
 - Fix: on the Windows and macOS jobs the window start-up test now runs in a process of its own, and is
   deselected from the main run. The root cause inside Tk 8.6 or ttkbootstrap is NOT found. It does
   not reproduce on this Mac (Tk 9). Any new test that opens a real window needs the same treatment.
+
+## GitHub green on all three systems, 25 December 2026 (commit 97c55e6)
+
+- Tests run 51777354994: Linux success; Windows success (1025 passed, 2 skipped, window test 1 passed
+  in its own process); macOS success (1026 passed, 1 skipped, window test 1 passed in its own process).
+- Build check run 51777355040: `build-check-windows` success, `build-check-macos` success.
+- Skips are by design: the v2.19 tag comparison (CI clones without tags) on all three; one smoke-mode
+  subprocess test on Windows; every window test on Linux (no display).
