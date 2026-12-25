@@ -215,3 +215,25 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
 - Build check run 51777355040: `build-check-windows` success, `build-check-macos` success.
 - Skips are by design: the v2.19 tag comparison (CI clones without tags) on all three; one smoke-mode
   subprocess test on Windows; every window test on Linux (no display).
+
+## Stage 3 merged: home screen, keyboard, one look (S3, S5, S6), 25 December 2026
+
+- Builder: Fable 5.2 in a worktree, branch `worktree-agent-aded2d6f6550b9740` (final 4a9472d). No
+  high-risk file touched (checked from the diff).
+- After the merge, run by the coordinator: 1161 passed, 126 subtests; `verify_e2e` PASSED (7 passes,
+  including a first-run pass); smoke run in a new folder exit 0.
+- The two new real-window tests (`tests/test_s3_home.py`, `tests/test_s5_keyboard.py`) each start
+  their window in a child Python process with a 180 second limit, so they need no extra step in
+  `test.yml`.
+- Coordinator opened five after-screenshots (first-run home, Generate clean, Map at 150% text,
+  problems at 1000x648, mid-batch). Home fits; the status bar is no longer clipped.
+- 8 strings in 6 existing tests changed for the Analyse spelling and the tab's new name
+  (`docs/excellence/s3-changed-tests.md`). The Stage 4 reviewer must confirm them.
+- Fault found by the builder and fixed by the coordinator: after a match was changed on the Map
+  Fields tab, the record list kept "Missing: ..." and the old cell values. Failing test first
+  (`tests/test_rows_follow_mapping.py`, 3 failed), then the fix in `_apply_row_marks_tab3` with a
+  shared helper `_row_cells_tab3`. Then 1164 passed; `verify_e2e` PASSED (312 PASS lines, 0 FAIL).
+- Still open from this stage: a value longer than its column runs into the next column in the record
+  list; the cancelled and none-selected strips sit above the old results panel; the About text has
+  an em-dash; the line under the list ("N have a blank identifier") is not recounted after a match
+  changes; Tk 8.6 and Windows key bindings, wheel scrolling and focus rings are untested on screen.

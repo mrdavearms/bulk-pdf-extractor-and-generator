@@ -4284,38 +4284,17 @@ class BulkPDFGenerator:
         # Reset selected rows tracking
         self.selected_rows = {}
 
-        # Build critical-field lookup for validation
-        critical_names = {}
-        for f in self.analyzed_fields:
-            if f.is_critical:
-                critical_names[f.field_name] = f.excel_column   # None = unmapped = missing
-
         valid_count = 0
         warning_count = 0
 
         for idx, row in self.df.iterrows():
-            row_dict = {str(col).lower(): val for col, val in row.items()}
-
-            # Build dynamic column values
-            dyn_values = []
-            for field in self._preview_columns:
-                col_key = (field.excel_column or '').lower()
-                raw = row_dict.get(col_key, '') if col_key else ''
-                val = '' if data_loading.is_blank(raw) else str(raw).strip()
-                dyn_values.append(val)
-
             # Skip only rows that are completely empty (trailing formatted rows
             # in Excel). A row missing one value is a student who needs fixing —
             # they must stay visible and selectable.
             if self.row_is_blank(row):
                 continue
 
-            # Check status using critical fields
-            missing = []
-            for display_name, col_name in critical_names.items():
-                val = row_dict.get(col_name.lower(), '') if col_name else ''
-                if data_loading.is_blank(val):
-                    missing.append(display_name)
+            dyn_values, missing = self._row_cells_tab3(row)
 
             excel_row = data_loading.excel_row_number(idx)
             mark = self._row_marks.get(excel_row) or ('warning_row' if missing else None)
@@ -4355,6 +4334,29 @@ class BulkPDFGenerator:
 
         self.update_selection_count_tab3()
 
+    def _row_cells_tab3(self, row):
+        """One spreadsheet row as the record list shows it.
+
+        Returns the value for each dynamic column, and the names of the
+        critical fields that are blank in this row (a critical field with no
+        column counts as blank).
+        """
+        row_dict = {str(col).lower(): val for col, val in row.items()}
+        cells = []
+        for field in self._preview_columns:
+            col_key = (field.excel_column or '').lower()
+            raw = row_dict.get(col_key, '') if col_key else ''
+            cells.append('' if data_loading.is_blank(raw) else str(raw).strip())
+        missing = []
+        for field in self.analyzed_fields:
+            if not field.is_critical:
+                continue
+            col_name = field.excel_column
+            val = row_dict.get(col_name.lower(), '') if col_name else ''
+            if data_loading.is_blank(val):
+                missing.append(field.field_name)
+        return cells, missing
+
     @staticmethod
     def _row_status_text(missing, mark):
         """The Status column for one row of the record list."""
@@ -4372,10 +4374,12 @@ class BulkPDFGenerator:
         for item_id, info in self.selected_rows.items():
             mark = self._row_marks.get(data_loading.excel_row_number(info['index']))
             values = list(tree.item(item_id, 'values'))
-            was_missing = str(values[-1]).startswith('Missing:')
-            if not was_missing:
-                values[-1] = self._row_status_text(None, mark)
-            mark = mark or ('warning_row' if was_missing else None)
+            # The matches may have changed since the list was built, so the
+            # cells and "Missing" are worked out again from the row itself.
+            cells, missing = self._row_cells_tab3(self.df.loc[info['index']])
+            values[2:2 + len(cells)] = cells
+            mark = mark or ('warning_row' if missing else None)
+            values[-1] = self._row_status_text(missing, mark)
             tags = [t for t in tree.item(item_id, 'tags')
                     if t not in ('error_row', 'warning_row', 'success_row')]
             tree.item(item_id, values=values, tags=tags + [mark] if mark else tags)
