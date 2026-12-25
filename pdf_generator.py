@@ -41,7 +41,7 @@ from updates import (
 # Import our new modules
 from models import PDFField, TemplateConfig, AppSettings
 from pdf_analyzer import PDFAnalyzer, auto_name_template, PDFPasswordProtected
-from visual_preview import VisualPreviewGenerator
+from visual_preview import VisualPreviewGenerator, default_cache_dir
 from preview_renderer import PreviewRenderer
 from theme import (
     COLORS, SPACING, font,
@@ -51,6 +51,7 @@ from theme import (
 from markdown_renderer import load_and_render
 import data_loading
 import generation
+import smoke_mode
 from generation import (
     _DATE_KEYWORDS, MIN_EXCEL_DATE_SERIAL, MAX_EXCEL_DATE_SERIAL, _guess_data_type,
 )
@@ -698,6 +699,8 @@ class BulkPDFGenerator:
         The result is dispatched to _show_startup_update_result via root.after.
         Never shows a modal pop-up (macOS freeze rule).
         """
+        if smoke_mode.requested():
+            return  # build check: never count as an installed copy checking for updates
         if getattr(self, "_closing", False):
             return
         _commit, _date, current_version = self._build_info
@@ -1014,8 +1017,7 @@ class BulkPDFGenerator:
 
                 # Initialize preview generator for the loaded PDF
                 self._close_preview_generator()
-                cache_dir = os.path.join(self.settings.templates_directory, '.preview_cache')
-                self.preview_generator = VisualPreviewGenerator(pdf_path, cache_dir)
+                self.preview_generator = VisualPreviewGenerator(pdf_path, default_cache_dir())
                 self.preview_generator.__enter__()
 
                 def _on_preview_complete(photo):
@@ -1064,10 +1066,10 @@ class BulkPDFGenerator:
             # Show template-specific banner message if mappings were restored
             if has_saved_mappings and self._tab2_banner_label:
                 C = COLORS
-                self._tab2_banner_frame.config(bg='#eff6ff')
+                self._tab2_banner_frame.config(bg=C['info_bg'])
                 self._tab2_banner_label.config(
                     text="Mappings restored from saved template. Review if your data file has changed.",
-                    fg=C['info'], bg='#eff6ff',
+                    fg=C['info'], bg=C['info_bg'],
                 )
 
             self.update_status(f"Template loaded: {self.current_template.template_name}", 'success')
@@ -1125,8 +1127,7 @@ class BulkPDFGenerator:
             self._close_preview_generator()
 
             # Initialize preview generator
-            cache_dir = os.path.join(self.settings.templates_directory, '.preview_cache')
-            self.preview_generator = VisualPreviewGenerator(pdf_path, cache_dir)
+            self.preview_generator = VisualPreviewGenerator(pdf_path, default_cache_dir())
             self.preview_generator.__enter__()  # Open the PDF
 
             # Initialize threaded preview renderer
@@ -2087,7 +2088,7 @@ class BulkPDFGenerator:
             fg = C['text_secondary']
         elif self.df is None:
             text = "PDF analysed — now load your data file on the Generate tab."
-            bg = '#eff6ff'  # light blue tint
+            bg = C['info_bg']
             fg = C['info']
         else:
             total = len(self.analyzed_fields)
@@ -3253,6 +3254,11 @@ def main():
             _icon = ImageTk.PhotoImage(_img.resize((256, 256), Image.LANCZOS))
             root.iconphoto(True, _icon)
             root._icon_ref = _icon  # prevent garbage collection
+
+    if smoke_mode.requested():
+        # Build check only (BULKPDF_SMOKE_DIR is set): fill one invented form,
+        # write a marker and exit. Never returns.
+        smoke_mode.run(root, BulkPDFGenerator)
 
     app = BulkPDFGenerator(root)
     root.mainloop()
