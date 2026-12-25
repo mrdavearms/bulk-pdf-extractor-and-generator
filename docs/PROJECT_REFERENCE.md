@@ -8,10 +8,10 @@ Detail moved word for word from `CLAUDE.md` on 11 December 2026, when that file 
 
 | Layer | Technology |
 |-------|-----------|
-| GUI | tkinter + ttkbootstrap (litera theme) |
+| GUI | tkinter + ttkbootstrap (the app's own light theme, "School ledger", in `theme.py`) |
 | PDF reading | PyMuPDF (fitz) |
 | PDF writing | pypdf |
-| Data loading | pandas (Excel/CSV) |
+| Data loading | pandas and openpyxl (`.xlsx` and `.csv`; not `.xls`) |
 | Excel export | openpyxl |
 | Image processing | Pillow |
 | Packaging | PyInstaller (single-file .exe) |
@@ -30,38 +30,52 @@ Detail moved word for word from `CLAUDE.md` on 11 December 2026, when that file 
 
 | File | Purpose |
 |------|---------|
-| `pdf_generator.py` | Main application (~4540 lines) — GUI, dialogs, generation pipeline |
-| `models.py` | Data models: `PDFField`, `TemplateConfig`, `AppSettings` |
-| `pdf_analyzer.py` | PDF field extraction engine (PyMuPDF) |
-| `visual_preview.py` | PDF page rendering + field highlighting, dual-tier cache |
-| `preview_renderer.py` | Threaded preview renderer — wraps `visual_preview.py` with debouncing, stale-result guard, and background PIL work |
-| `combed_filler.py` | Character-by-character combed field filling |
-| `field_values.py` | Pure value→field-type translation for filling — checkbox/radio → pypdf `NameObject`, choice validation |
-| `theme.py` | Centralised theme (colours, fonts, spacing) |
-| `markdown_renderer.py` | Markdown → tkinter Text widget renderer |
-| `_generate_version.py` | Build-time script: bakes git commit, date, and version tag into `_version.py` |
-| `getting_started.md` | In-app guide content (rendered in Tab 0) |
-| `tests/` | Unit test suite — run with `venv/bin/python -m pytest tests/ -v` |
+| `pdf_generator.py` | Main window: tabs and the screen side of loading and generating |
+| `dialogs.py` | School details, template name and field type windows |
+| `widgets.py` | Scrolling pages, status strips, links, tooltips, keyboard shortcuts |
+| `theme.py` | Colours, fonts, spacing |
+| `data_loading.py` | Excel and CSV reading, blank test, Excel row numbers |
+| `preflight.py` | The check before generating |
+| `generation.py` | File names, value formatting, filling one PDF, mapping-file column names |
+| `run_summary.py` | Run summary workbook |
+| `combine_pdf.py` | One combined PDF for printing |
+| `sample_files.py` | "Try it with a sample form" |
+| `models.py` | `PDFField`, `TemplateConfig`, `AppSettings` |
+| `pdf_analyzer.py` | PDF field extraction (PyMuPDF) |
+| `combed_filler.py` | Character-by-character comb filling |
+| `field_values.py` | Value to tick box, radio or list value (pypdf `NameObject`) |
+| `visual_preview.py` | Page rendering and two-tier cache |
+| `preview_renderer.py` | Debounced preview drawn off the main thread |
+| `markdown_renderer.py` | Markdown to a tkinter Text widget |
+| `updates.py` | Update check and build information |
+| `app_paths.py` | Data, templates and resource paths; `app.log` set-up |
+| `diagnostics.py` | Error logging with no student data |
+| `smoke_mode.py` | Self-test of a built app, used by `build-check.yml` |
+| `_generate_version.py` | Build-time: writes `_version.py` |
+| `getting_started.md` | The "How it works" guide shown on the Home tab |
+| `scripts/verify_e2e.py` | End-to-end run of the real window |
+| `tests/` | Test suite: `venv/bin/python -m pytest tests/ -v` |
 
 ## Key Architecture Decisions
 
 - **Thread safety**: PDF generation runs on a background thread with `copy.deepcopy()` snapshot of all shared state. UI updates via `root.after()`.
 - **PyMuPDF thread safety (CRITICAL)**: `fitz.Document` is NOT thread-safe. `_get_page_image()` must ALWAYS run on the main thread. Only pure PIL operations (`Image.copy()`, `ImageDraw`, `Image.resize()`) are safe to run off-thread. `PreviewRenderer` enforces this boundary — never move PyMuPDF calls off-thread.
-- **macOS modal dialogs (CRITICAL)**: `tkinter.messagebox.*` can open BEHIND the main window on macOS — invisible but still modal — silently freezing the app. `parent=self.root` does NOT reliably fix it. For non-blocking notifications (e.g. update-check results), report inline via a status label/button, not a messagebox. Always verify a GUI dialog change live on macOS before releasing.
-- **Atomic file writes**: Template configs and settings use `tempfile` + `os.replace()` to prevent corruption on crash.
+- **macOS modal dialogs (CRITICAL)**: the app now reports and asks inside the window. `tkinter.messagebox.*` can open BEHIND the main window on macOS — invisible but still modal — silently freezing the app. `parent=self.root` does NOT reliably fix it. For non-blocking notifications (e.g. update-check results), report inline via a status label/button, not a messagebox. Always verify a GUI dialog change live on macOS before releasing.
+- **Atomic file writes**: Template configs and settings are written to a temporary file and swapped in with `os.replace()`.
 - **Dual-tier caching**: Preview renders cached in memory (LRU) and on disk (PNG).
 - **Cross-platform scrolling**: Mousewheel handlers branch by `sys.platform` — Windows (`delta/120`), macOS (`delta`), Linux (`Button-4`/`Button-5`).
 - **Backward-compatible persistence**: `from_json()` filters unknown keys so newer configs load in older versions.
 - **Field mapping**: `PDFField.excel_column` stores the explicit Excel column name per field. `TemplateConfig.field_excel_columns` persists these as `{field_name: col_name}`. Generation fills ONLY fields with an `excel_column`; an unmapped field ("-- not mapped --" / Clear All Mappings) is left blank. `_auto_map_fields()` gives every by-name match an explicit mapping when a spreadsheet loads (before validation) and after a template load, so normal flows lose nothing. Tab 2 is the UI for viewing and editing these mappings.
-- **Non-text field filling (CRITICAL)**: checkboxes/radios fill ONLY when written as a pypdf `NameObject("/OnState")` with `auto_regenerate=True` — a plain string never ticks a box. `pdf_analyzer` captures `on_states` (`widget.button_states()`) and `options` (`widget.choice_values`); `field_values.py` maps cells to values (truthy→on-state, choice validated vs options). `_generate_single_pdf` returns a list of per-field warnings (surfaced separately from row failures); signature fields can't be auto-filled.
+- **Non-text field filling (CRITICAL)**: checkboxes/radios fill ONLY when written as a pypdf `NameObject("/OnState")` with `auto_regenerate=True` — a plain string never ticks a box. `pdf_analyzer` captures `on_states` (`widget.button_states()`) and `options` (`widget.choice_values`); `field_values.py` maps cells to values (truthy→on-state, choice validated vs options). `_generate_single_pdf` (in `generation.py`) returns a list of per-field warnings (surfaced separately from row failures); signature fields can't be auto-filled.
 - **Tab lifecycle**: Tab 2 starts disabled; enabled by `analyze_pdf_fields()` after successful analysis. `_refresh_tab2_mappings()` is the single rebuild point — called after analysis, after Excel load, and after template load.
 - **Tab 2 in-place updates**: `self._mapping_rows` (list of dicts, one per field) tracks widget references for `_refresh_tab2_mappings()` in-place updates. Rebuild only when field names or count change; otherwise update comboboxes/labels in-place to avoid widget churn.
-- **Data directory resilience**: `_resolve_data_dir()` tries `~/Documents/BulkPDFGenerator` first; falls back to `%LOCALAPPDATA%/BulkPDFGenerator` if `makedirs` fails (common on school networks with GPO-redirected Documents folders). Both `settings_file` and `templates_directory` derive from this resolved path.
-- **Build version**: `_get_build_info()` returns a 3-tuple `(commit, date, version_tag)` — `BUILD_VERSION` is baked at build time via `git describe --tags --abbrev=0`. Result cached on `self._build_info` in `__init__` to avoid duplicate subprocess calls.
-- **Update check**: `check_for_update(current_version)` is a module-level pure function (no GUI dependency). Called from `_run_update_check()` on a daemon thread; result dispatched to `_show_update_result()` via `root.after()` — consistent with the existing thread-safety pattern.
+- **Data directory resilience**: `_resolve_data_dir()` (in `app_paths.py`) tries `~/Documents/BulkPDFGenerator` first; falls back to `%LOCALAPPDATA%/BulkPDFGenerator` if `makedirs` fails (common on school networks with GPO-redirected Documents folders). Both `settings_file` and `templates_directory` derive from this resolved path.
+- **Build version**: `_get_build_info()` (in `updates.py`) returns a 3-tuple `(commit, date, version_tag)` — `BUILD_VERSION` is baked at build time via `git describe --tags --abbrev=0`. Result cached on `self._build_info` in `__init__` to avoid duplicate subprocess calls.
+- **Update check**: `check_for_update(current_version)` is a function in `updates.py` with no GUI dependency. Called from `_run_update_check()` on a daemon thread; result dispatched to `_show_update_result()` via `root.after()` — consistent with the existing thread-safety pattern.
 - **Update check must NOT use api.github.com (CRITICAL)**: the API allows 60 unauthenticated requests per hour *per IP address*, and a whole school shares one public IP — on a busy morning most staff are refused and silently never learn an update exists. Some school filters also block `api.github.com` while allowing `github.com`. The check first GETs the tiny `latest.json` manifest from `github.com/<repo>/releases/latest/download/latest.json` (attached to every release by `release.yml`; `{"version": "vX.Y", "html_url": …}`). If the latest release has no manifest it falls back to a `HEAD` to `github.com/<repo>/releases/latest` and reads `resp.url`, the tag page the 302 resolves to. No quota, main domain either way.
 - **The manifest fetch is how update checks are MEASURED**: GitHub counts each fetch of a release asset, and counts a HEAD to the redirect nowhere. The repo-stats dashboard/email reads `latest.json`'s download count as "update checks" (installed copies asking for a new version). Copies older than the first release that shipped the manifest still use the redirect and stay invisible, so the figure grows as people update. Keep the file name `latest.json` and the `version` key; `tests/test_update_check.py::TestManifestIsMeasurable` guards this.
 - **Two CA bundles, ordered by platform**: `_ssl_contexts()` yields the system trust store and the bundled certifi file — system-first on Windows, certifi-first elsewhere. Windows school proxies inspect HTTPS with a root certificate that lives in the Windows store but *not* in certifi, so pinning to certifi alone breaks the check permanently on exactly the target machines; a packaged macOS app has no system store OpenSSL can read, so only certifi works there. `check_for_update` retries with the second bundle **only** on an `ssl.SSLError` — offline/blocked/timeout costs one timeout, not two.
+- **Off switch**: `update_check_enabled` in `settings.json` stops the automatic check. There is no control on screen. The About button still checks.
 - **A failed update check must not consume the day's attempt**: `_show_startup_update_result()` writes `settings.last_update_check` only when the check actually reached GitHub; `_maybe_auto_check_update()` guards repeats within one launch with `_update_check_started`. Recording the date *before* the network call (the old behaviour) meant a laptop opened before the wifi connected left the teacher un-notified for the rest of the day, and indefinitely on a network that always fails.
 - **Widget merging (CRITICAL)**: `PDFAnalyzer._merge_widgets_by_name()` runs before comb detection and collapses widgets sharing a field name (radio kids, fields repeated across pages) into one record, pooling `on_states`. Emitting one `PDFField` per widget produced duplicate spreadsheet columns (which pandas mangles to `Name.1`) and broke radio filling.
 - **Choice options are flattened to export values**: PyMuPDF returns `(export, display)` tuples when `/Opt` holds pairs. `PDFAnalyzer._read_options()` keeps the export value — the one the PDF stores. Unflattened tuples used to crash analysis outright.
@@ -71,13 +85,15 @@ Detail moved word for word from `CLAUDE.md` on 11 December 2026, when that file 
 
 ## Tab Overview
 
-| Tab | Name | Purpose |
+| Tab | Name on screen | Purpose |
 |-----|------|---------|
-| 0 | Getting Started | In-app guide (Markdown rendered) |
-| 1 | Analyse Template | PDF analysis, field audit, visual preview, template save |
-| 2 | Map Fields | Explicit field→Excel column mapping editor |
-| 3 | Generate PDFs | Load data, preview students, batch generate |
-| 4 | About | Version, build info, developer contact |
+| 0 | Home | Three steps, sample form, last-used files, "How it works" guide |
+| 1 | 1  Analyse Form | Read fields, review types, preview, export mapping file, save template |
+| 2 | 2  Map Fields | Match fields to spreadsheet columns |
+| 3 | 3  Generate PDFs | Load data, check rows, choose rows, create PDFs, run summary, combined PDF |
+| 4 | About | Version, Check for Updates, contact |
+
+Keyboard shortcuts are listed in `shortcut_table()` in `widgets.py`.
 
 ## Release Workflow
 
@@ -118,7 +134,8 @@ This block is guarded by `tests/test_release_template.py`, which fails CI (the T
 - **ttkbootstrap 2.x (migrated 2026-11-01, from 1.20.4)**: importing it no longer patches stock tkinter, so `tk.Label`/`tk.Frame`/`tk.Canvas`/`tk.Text` keep the colours the code gives them and must NOT be passed `autostyle=` (stock tkinter rejects it). Never call `enable_global_api()` or use ttkbootstrap's themed tk classes (`ttk.Canvas`, `ttk.TkLabel`, ...); `tests/test_theme_colours.py` guards all three. `theme.apply_dark_theme()` registers litera's 1.x colours as the app's own theme (`bulkpdf-litera`, since the legacy `'litera'` name goes in 3.0) with `default_button='primary'`, then pins 1.x looks 2.x changed: button padding (10, 5), disabled button colours, tab text colour, readonly dropdown fill, hover border on text boxes/dropdowns, table border. Kept 2.x's own design for scrollbars (thin, no arrows) and the progress bar (thinner, rounded). A ttkbootstrap bump can restyle ttk widgets with every test still green: check the app on screen before merging one.
 
 - **Public repo → GitHub Actions are free** on standard runners (Linux/Windows/macOS) — builds and tests cost nothing.
-- **`test.yml`** (pytest) runs on every push to `main`/`test` and PRs to `main`, on **Linux + Windows + macOS** (the `test` job stays Linux to keep the branch-protection check name; a `test-cross-platform` matrix adds Windows/macOS). **`release.yml`** (binary build + release) runs **only on `v*` tag pushes** — branch pushes never build binaries.
+- **`build-check.yml`** builds and starts both apps in smoke mode on a push to `excellence` or by hand. It publishes nothing.
+- **`test.yml`** (pytest) runs on every push to `main`/`test`/`excellence` and PRs to `main`/`test`, on **Linux + Windows + macOS** (the `test` job stays Linux to keep the branch-protection check name; a `test-cross-platform` matrix adds Windows/macOS). **`release.yml`** (binary build + release) runs **only on `v*` tag pushes**.
 - **`main` is protected**: pushes require the `test` status check. Authorised direct pushes succeed via admin bypass and print `remote: Bypassed rule violations…` — this is expected, not an error.
 
 ## Cross-Platform Build
@@ -139,7 +156,7 @@ Fields can be typed as `text`, `number`, or `date`:
 - **Number**: strips trailing `.0` from whole numbers
 - **Date**: converts Excel serial numbers to DD/MM/YYYY (Australian format)
 
-The audit dialog appears after PDF analysis with smart defaults (fields containing "date", "dob", "birth" → Date). Types are persisted in the template config JSON and restored on reload. Explicit user choices (including reverting a smart-guessed Date back to Text) are preserved.
+The audit dialog appears after PDF analysis with smart defaults (field names with a word starting "date", "dob", "birth", "born", "expiry", "issued" or "due" → Date). Types are persisted in the template config JSON and restored on reload. Explicit user choices (including reverting a smart-guessed Date back to Text) are preserved.
 
 Excel serial date range validation: only serials 10000–2958465 are converted (1927-05-18 to 9999-12-31; `MIN_EXCEL_DATE_SERIAL`). Smaller numbers pass through as text so a day/month/year typed into a Date-typed box (the VCAA form's split DOB boxes) is never turned into a 1900s date. `_guess_data_type()` also never marks a split date part (name contains day/month/year) as Date.
 
@@ -147,6 +164,7 @@ Excel serial date range validation: only serials 10000–2958465 are converted (
 
 - **Python**: Use `venv/bin/python` — system `python`/`python3` doesn't have project deps. Install pytest once: `venv/bin/pip install pytest`.
 - **Run tests**: `venv/bin/python -m pytest tests/ -v`
+- **End-to-end check**: `venv/bin/python scripts/verify_e2e.py` (see the `verify` skill).
 - **Run the app from source**: `venv/bin/python pdf_generator.py` (launches the GUI on macOS from the shell).
 - **Verify GUI logic without clicking**: instantiate `BulkPDFGenerator(tk.Tk())` with `root.withdraw()`, call the handler directly, and assert widget state (`w['text']`, `w.winfo_manager()` for packed/hidden). Proves behaviour and that no modal blocks.
 - **Headless method tests**: call generation/dialog methods without the GUI via `BulkPDFGenerator.__new__(BulkPDFGenerator)` (skips `__init__`). `_generate_single_pdf` only needs the `ctx` snapshot + `format_value_tab3` (staticmethod) — no `self.*`.
