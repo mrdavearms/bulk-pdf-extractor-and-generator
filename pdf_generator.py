@@ -53,10 +53,12 @@ from theme import (
     bind_treeview_hover, STRIP_FRAME, STRIP_LABEL,
 )
 from markdown_renderer import load_and_render
+import combine_pdf
 import data_loading
 import diagnostics
 import generation
 import preflight
+import run_summary
 import smoke_mode
 from generation import (
     _DATE_KEYWORDS, MIN_EXCEL_DATE_SERIAL, MAX_EXCEL_DATE_SERIAL, _guess_data_type,
@@ -80,6 +82,19 @@ IDENTIFIER_PATTERNS = {
 
 # Regex for cryptic auto-generated PDF field names (e.g. Text47, Field_3)
 CRYPTIC_FIELD_RE = re.compile(r'^(Text|Field|Box|Untitled)\d+$', re.IGNORECASE)
+
+
+def _open_in_system(path):
+    """Open a folder or file with whatever the computer uses for it."""
+    try:
+        if sys.platform == 'darwin':
+            subprocess.run(['open', path], check=False)
+        elif sys.platform == 'win32':
+            os.startfile(path)
+        else:
+            subprocess.run(['xdg-open', path], check=False)
+    except Exception:
+        pass  # failing to open it is non-critical
 
 
 def _same_path(a, b) -> bool:
@@ -109,6 +124,10 @@ class BulkPDFGenerator:
     _all_row_marks = None        # the same, from the last check of every row
     _recheck_after = None        # id of the pending re-check, while rows are being clicked
     _results_showing = False     # the last batch's result is still on screen
+    # What the last batch left beside its PDFs: the summary workbook's path,
+    # the combined PDF's path, and whether a combined PDF was asked for but
+    # could not be made. None until a batch has run.
+    _run_files = {'summary': None, 'combined': None, 'combine_failed': False}
     _preconfigured_fields = frozenset()
 
     # How long "Stop and close" waits for the PDF being written to finish.
@@ -2641,6 +2660,11 @@ class BulkPDFGenerator:
             command=self._open_last_output_folder,
             bootstyle='outline-primary',
         )   # packed on the right of the strip once a batch has written files
+        self.results_summary_btn_tab3 = ttk.Button(
+            self.status_strip_tab3, text="Open summary",
+            command=self._open_last_summary,
+            bootstyle='outline-primary',
+        )   # beside it, when the batch left a run summary
         self.status_strip_label_tab3 = self.status_strip_tab3.label
         # The batch summary is the strip's text.
         self.results_summary_tab3 = self.status_strip_label_tab3
@@ -2687,6 +2711,13 @@ class BulkPDFGenerator:
         results_scroll.config(command=self.results_detail_tab3.yview)
 
         self._last_output_folder = None
+
+        # Off by default and kept for the session only: it is not a setting.
+        self.combine_var_tab3 = tk.BooleanVar(value=False)
+        self.combine_check_tab3 = ttk.Checkbutton(
+            self.tab3_actions, text="Also make one combined PDF for printing",
+            variable=self.combine_var_tab3)
+        self.combine_check_tab3.pack(pady=(2, 0))
 
         # Generate Button (large CTA)
         self.generate_btn_tab3 = ttk.Button(
@@ -2737,6 +2768,8 @@ class BulkPDFGenerator:
         self.progress_label_tab3.config(text='')
         if hasattr(self, 'results_open_btn_tab3'):
             self.results_open_btn_tab3.pack_forget()
+        if hasattr(self, 'results_summary_btn_tab3'):
+            self.results_summary_btn_tab3.pack_forget()
 
     def _show_run_controls_tab3(self, running: bool):
         """Show the progress bar and Cancel while a batch runs; hide them after."""
@@ -2748,7 +2781,8 @@ class BulkPDFGenerator:
         else:
             self.progress_frame_tab3.pack_forget()
 
-    def _show_results_panel_tab3(self, detail_text, open_folder: bool):
+    def _show_results_panel_tab3(self, detail_text, open_folder: bool,
+                                 open_summary: bool = False):
         """Put the detail list under the strip, above the Generate button."""
         # Eight lines where the window has room, five on a short laptop
         # screen; either way the list scrolls.
@@ -2759,9 +2793,13 @@ class BulkPDFGenerator:
         self.results_detail_tab3.insert(1.0, detail_text)
         self.results_detail_tab3.config(state=tk.DISABLED)
         if open_folder:
-            self.results_open_btn_tab3.pack(side=tk.RIGHT, padx=(8, 8), pady=4)
+            self.results_open_btn_tab3.pack(side=tk.RIGHT, padx=(4, 8), pady=4)
         else:
             self.results_open_btn_tab3.pack_forget()
+        if open_summary:
+            self.results_summary_btn_tab3.pack(side=tk.RIGHT, padx=(8, 4), pady=4)
+        else:
+            self.results_summary_btn_tab3.pack_forget()
         # `before=` keeps the panel above the Generate button — a bare pack()
         # would append it to the bottom of the tab, below the button.
         self.results_frame_tab3.pack(fill=tk.X, pady=(0, SPACING['element_gap']),
@@ -3716,11 +3754,15 @@ class BulkPDFGenerator:
                               or (self.current_template.template_name
                                   if self.current_template else '')
                               or 'Form'),
+            # Ticked on the Generate tab; kept for the session only.
+            'combine': bool(self.combine_var_tab3.get())
+                       if hasattr(self, 'combine_var_tab3') else False,
         }
 
         # Reset progress bar and disable button
         self._generating = True
         self._cancel_requested = False
+        self._run_files = {'summary': None, 'combined': None, 'combine_failed': False}
         self.progress_var_tab3.set(0)
         self.results_frame_tab3.pack_forget()   # clear the previous run's result
         self.generate_btn_tab3.config(state=tk.DISABLED)
@@ -3810,6 +3852,8 @@ class BulkPDFGenerator:
                 success_count = 0
                 error_details = []
                 warning_details = []  # advisory notes for rows that DID generate
+                summary_rows = []     # one per selected row, for the run summary
+                created_paths = []    # the PDFs written, in order, for the combined PDF
 
                 critical = [f for f in ctx['analyzed_fields'] if f.is_critical]
                 import time as _time
@@ -3824,6 +3868,14 @@ class BulkPDFGenerator:
                     # and no further files are written.
                     if self._closing or self._cancel_requested:
                         stopped = True
+                        # The rows not reached go in the summary as skipped.
+                        for later in ctx['selected_indices'][i:]:
+                            later_parts = generation.build_output_name(
+                                ctx, ctx['df'].loc[later], later, critical)[0]
+                            summary_rows.append({
+                                'row': data_loading.excel_row_number(later),
+                                'identifier': '_'.join(later_parts),
+                                'status': 'skipped', 'file': '', 'note': ''})
                         break
                     # idx is the DataFrame index *label* captured via iterrows()
                     # in show_preview_tab3, so look up by label (.loc), not by
@@ -3848,6 +3900,13 @@ class BulkPDFGenerator:
                                 f"no value for {', '.join(blank_critical)} — "
                                 f"check this file before sending it")
                         success_count += 1
+                        created_paths.append(output_path)
+                        summary_rows.append({
+                            'row': excel_row, 'identifier': '_'.join(name_parts),
+                            'status': 'check' if row_warnings else 'created',
+                            # The real name on disk, with any "(n)" added.
+                            'file': os.path.basename(output_path),
+                            'note': '; '.join(row_warnings)})
                         status_text = f"Created: {filename}"
                         for w in (row_warnings or []):
                             detail = f"{'_'.join(name_parts)}: {w}"
@@ -3863,6 +3922,9 @@ class BulkPDFGenerator:
                         row_label = '_'.join(name_parts) if name_parts else f'Row_{excel_row}'
                         err_str = str(e)
                         error_details.append(f"{row_label}: {err_str}")
+                        summary_rows.append({
+                            'row': excel_row, 'identifier': '_'.join(name_parts),
+                            'status': 'failed', 'file': '', 'note': err_str})
                         # Exception text can hold the output path, i.e. the name.
                         self.logger.error("Generation failed for spreadsheet row %s: %s",
                                           excel_row, type(e).__name__)
@@ -3875,7 +3937,16 @@ class BulkPDFGenerator:
                         _last_progress_time = _now
                         self._post_to_ui(self.update_progress_tab3, progress, status_text, i+1, total)
 
+                # The run summary: a workbook beside the PDFs saying what
+                # happened to each row. Written for a cancelled batch too, and
+                # when the window is closing, so a batch cut short still
+                # leaves a record of which rows were made.
+                run_files = {'summary': None, 'combined': None, 'combine_failed': False}
+                run_files['summary'] = self._write_run_summary(
+                    output_folder, summary_rows, ctx['template_name'])
+
                 if stopped:
+                    self._post_to_ui(self._note_run_files_tab3, run_files)
                     self._post_to_ui(
                         self._batch_ended_tab3, self.generation_complete_tab3,
                         (success_count, output_folder, error_details, warning_details),
@@ -3886,6 +3957,15 @@ class BulkPDFGenerator:
                 # Always dispatch final 100% progress state
                 self._post_to_ui(self.update_progress_tab3, 100, "Complete", total, total)
 
+                # One combined PDF for printing, when asked for. It is not
+                # one of the N PDFs and is not a row of the summary.
+                if ctx.get('combine') and created_paths and not self._closing:
+                    self._post_to_ui(self._show_combining_tab3)
+                    run_files['combined'] = self._make_combined_pdf(
+                        created_paths, output_folder, ctx['template_name'])
+                    run_files['combine_failed'] = run_files['combined'] is None
+
+                self._post_to_ui(self._note_run_files_tab3, run_files)
                 self._post_to_ui(
                     self._batch_ended_tab3, self.generation_complete_tab3,
                     (success_count, output_folder, error_details, warning_details),
@@ -3899,6 +3979,52 @@ class BulkPDFGenerator:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Generation batch failed: %s", crash_summary)
             self._post_to_ui(self._batch_ended_tab3, self._show_generation_error, (err_msg,))
+
+    def _write_run_summary(self, output_folder, rows, template_name):
+        """Worker thread: write the run summary. Returns its path, or None.
+
+        A summary that cannot be written never changes the batch's result.
+        The rows name students and the error text can hold a path, so only
+        the kind of error is logged.
+        """
+        try:
+            if not os.path.isdir(output_folder):
+                return None
+            return run_summary.write_summary(
+                output_folder, rows, template_name=template_name,
+                generated_at=datetime.now())
+        except Exception as e:
+            self.logger.warning("Run summary not written: %s", type(e).__name__)
+            return None
+
+    def _make_combined_pdf(self, pdf_paths, output_folder, template_name):
+        """Worker thread: join the batch's PDFs into one. Returns its path, or None.
+
+        pypdf only, so this is safe off the main thread. The individual PDFs
+        are already written and are not touched.
+        """
+        try:
+            safe_template = generation._safe(template_name or 'Form')
+            return combine_pdf.combine(
+                pdf_paths,
+                os.path.join(output_folder, f"{safe_template} - all for printing.pdf"))
+        except Exception as e:
+            self.logger.warning("Combined PDF not made: %s", type(e).__name__)
+            return None
+
+    def _show_combining_tab3(self):
+        """Main thread: say the combined PDF is being made."""
+        if self._closing:
+            return
+        self._set_strip_tab3('info', "Making the combined PDF...")
+        if hasattr(self, 'progress_label_tab3'):
+            self.progress_label_tab3.config(text="Making the combined PDF...")
+        if hasattr(self, 'cancel_btn_tab3'):
+            self.cancel_btn_tab3.config(state=tk.DISABLED)   # every PDF is already written
+
+    def _note_run_files_tab3(self, run_files):
+        """Main thread: remember what the batch left beside its PDFs."""
+        self._run_files = dict(run_files)
 
     # Moved to generation.py; same functions under their old names.
     _generate_single_pdf = generation._generate_single_pdf
@@ -3918,15 +4044,14 @@ class BulkPDFGenerator:
         folder = getattr(self, '_last_output_folder', None)
         if not folder or not os.path.isdir(folder):
             return
-        try:
-            if sys.platform == 'darwin':
-                subprocess.run(['open', folder], check=False)
-            elif sys.platform == 'win32':
-                os.startfile(folder)
-            else:
-                subprocess.run(['xdg-open', folder], check=False)
-        except Exception:
-            pass  # failing to open the folder is non-critical
+        _open_in_system(folder)
+
+    def _open_last_summary(self):
+        """Open the last batch's run summary in the spreadsheet program."""
+        path = self._run_files.get('summary')
+        if not path or not os.path.isfile(path):
+            return
+        _open_in_system(path)
 
     def _show_generation_error(self, msg: str):
         """Report a whole-batch failure inline (never a modal — see CLAUDE.md)."""
@@ -3983,9 +4108,25 @@ class BulkPDFGenerator:
 
         kind, summary = self.batch_summary(
             success_count, warning_details, error_details, stopped_of)
+        run_files = self._run_files
+        if run_files['combine_failed']:
+            # Not a failed batch: every student's own PDF is there.
+            summary += " The combined PDF could not be made. The individual PDFs are fine."
+            if kind == 'success':
+                kind = 'warning'
         self._set_strip_tab3(kind, summary)
 
-        detail_lines = [f"Output folder: {output_folder}", ""]
+        detail_lines = [f"Output folder: {output_folder}"]
+        if run_files['summary']:
+            detail_lines.append("A summary of this run was saved as "
+                                f"{os.path.basename(run_files['summary'])}.")
+        if run_files['combined']:
+            detail_lines.append("One combined PDF for printing was saved as "
+                                f"{os.path.basename(run_files['combined'])}.")
+        if run_files['combine_failed']:
+            detail_lines.append(
+                "The combined PDF could not be made. The individual PDFs are fine.")
+        detail_lines.append("")
         if stopped_of is not None:
             detail_lines.append(
                 "The files already created are in the output folder. The other "
@@ -4003,7 +4144,8 @@ class BulkPDFGenerator:
         if not error_details and not warning_details and stopped_of is None:
             detail_lines.append("All records generated cleanly.")
 
-        self._show_results_panel_tab3("\n".join(detail_lines), open_folder=True)
+        self._show_results_panel_tab3("\n".join(detail_lines), open_folder=True,
+                                      open_summary=bool(run_files['summary']))
 
         if error_details:
             self.update_status(
