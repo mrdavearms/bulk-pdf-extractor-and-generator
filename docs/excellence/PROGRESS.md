@@ -27,3 +27,16 @@ result that proves it.
 
 Note: `.claude/settings.local.json` still holds the old, looser permission list. The hard limits in
 `PLAN.md` are followed regardless.
+
+## Stage 0 results (25 December 2026)
+
+- T0.2 DONE. Opus 5.6 reviewed the plan. Its fixes are in `PLAN.md` under "Amendments from the
+  senior review". B4, B7 and D5 were cut on its advice; Dave to be told in the hand-over.
+- T0.3 DONE. `PyInstaller BulkPDFGenerator_mac.spec` into a scratch folder: "Build complete!", exit 0,
+  140 MB app. The built app was started and was still running after 12 seconds, then closed.
+  52 before screenshots are in `docs/excellence/screenshots/before` (half size).
+- T0.4 DONE. Removed worktree `festive-pasteur-26cbd6` (clean), local branch `ci/clear-notes-v2.11.1`
+  (one obsolete commit, b6268ca) and the `gitlab` remote. Three old plan files moved to
+  `docs/archive/plans`. `CLAUDE.md` lists the high-risk files.
+- T0.5 DONE for pypdf 7.4.0: 209 passed, 50 subtests passed; `verify_e2e: PASSED`.
+  ttkbootstrap 2.2.8 NOT taken (see `DECISIONS.md`).

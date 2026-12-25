@@ -7,3 +7,13 @@ are in `PLAN.md`. Each entry: date, choice, why, how to undo.
   care and a branch does the same job. Undo: `git branch -D backup/pre-excellence-2026-12-25` (Dave only).
 - 25 Dec 2026. The detailed task list lives in `PLAN.md` itself, not a second file. Why: one place to
   resume from.
+- 25 Dec 2026. ttkbootstrap 2.2.8 is left for Dave's Dependabot PR #36. Why: this branch restyles the
+  whole app, so a before-and-after style comparison of the library bump alone would prove nothing
+  here, and a second visual variable makes Dave's on-screen check harder. Undo: merge PR #36 later.
+- 25 Dec 2026. B4 (bracketed comb names), B7 ("1.0" in text) and D5 (spec trims) are cut, on the senior
+  review's advice. Why: B4 reverses a deliberate test and risks saved mappings; B7 has nothing to fix;
+  D5 saves 2 to 4 MB of 70 MB at the cost of touching high-risk files.
+- 25 Dec 2026. "Try with sample" builds an invented form and spreadsheet at run time and bundles
+  nothing. Why: no `.spec` change and no redistributed VCAA form.
+- 25 Dec 2026. Documents (stream G) are rewritten after the screens change, not before. Only the
+  privacy wording is corrected early.

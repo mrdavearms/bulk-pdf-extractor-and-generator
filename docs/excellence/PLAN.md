@@ -201,6 +201,91 @@ most); build check green on Windows and macOS; after-screenshots; new scores; dr
 5. Checksums in the release notes.
 6. A lock option so filled PDFs cannot be edited.
 
+## Amendments from the senior review (Opus 5.6, 25 December 2026)
+
+These override the task text above wherever they differ.
+
+**A1. Stage 2 streams never edit `pdf_generator.py`, `scripts/verify_e2e.py`, `tests/test_startup_smoke.py`
+or any test that spans modules.** Each stream delivers its modules, their tests, and a wiring note
+(`docs/excellence/wiring/<stream>.md`) listing the exact call-site changes it needs. The coordinator
+applies wiring one stream at a time in a new **Stage 2.5**. Known wiring: B5 load messages and sheet
+picker; B6 "nan" checks and row numbers; C2 log order; C3 hooks in `main()`; D2 the automatic update
+check; F3 the cache folder; F1 the three hard-coded `#eff6ff` values. Stream F keeps every existing
+`COLORS` and `SPACING` key.
+
+**A2. Stage 1 rules.**
+a. T1.2 is a pure move: same names, same bodies, no renames. Moved functions stay reachable as
+   attributes of `BulkPDFGenerator` under their old names. `format_value_tab3(...)` calls keep
+   `data_type` on the same source line.
+b. Before moving anything, extend the file-scanning tests (`test_theme_colours.py` `GUI_FILES` and
+   its button test, `test_theme_font.py`, `test_performance.py`, the app.log privacy guard in
+   `test_audit_2026_11.py`) to cover every shipped module.
+c. Keep a table in `docs/excellence/source-text-tests.md`: every source-text test marked unchanged,
+   retargeted or replaced. For each retargeted or replaced test, break the rule in the NEW location,
+   record the failing output, then restore. This table replaces "test count not lower" as the proof.
+d. The app keeps calling `_resolve_data_dir` through `pdf_generator`'s module global, because the
+   smoke and end-to-end tests patch it there. Otherwise tests write to the real Documents folder.
+e. `import threading` stays in `pdf_generator.py` so `pdf_generator.threading.Thread` patches work.
+f. Test fixtures are generated in code. `.gitignore` excludes `*.pdf`, `*.xlsx`, `*.xls`, `*.csv`,
+   so committed fixtures of those types would be missing in CI. v2.19 settings and template fixtures
+   are JSON produced by running the v2.19 code (`git show v2.19:models.py`), and tests assert every
+   value, not only that the file loads.
+
+**A3. Stream B.**
+- B1: for checkbox, radio and dropdown fields, "N/A"-style words count as blank unless they match a
+  real option. Blank Excel cells still load as blank. CSV reads also pass `skip_blank_lines=False`
+  so row numbers match the file.
+- B2: convert only exact `YYYY-MM-DD 00:00:00` strings outside date fields. Never convert serials there.
+- B3 is a warning only (row and field named). `auto_regenerate` embeds no font. The three-call order
+  in `_generate_single_pdf` does not change. Tests check drawn text, not the stored value.
+- **B4 and B7 are cut.** B4 would reverse a deliberate test and could orphan saved mappings. B7 has
+  nothing to fix: Excel's 1.0 already loads as "1". Dave is told in the hand-over.
+
+**A4. Stream C.**
+- C1 separates "damaged" (copy to `settings.json.bad`, keep good fields, default the rest) from
+  "unreadable right now" (permission error: never rename, and never save settings in that session).
+  A dead `templates_directory` path must not stop start-up.
+- Named cases: empty file, `[]`, `null`, truncated JSON, NUL bytes, UTF-16, cp1252 bytes,
+  `school_name: null`, `templates_directory: null`, wrong types, unknown keys. Assert the original
+  bytes survive in `.bad`.
+- C3 logs only exception type, file basename, line and function, including chained exceptions. Never
+  attach handlers to the root or `pypdf` loggers (pypdf's font warning contains the cell value). The
+  two existing `logger.exception` calls are replaced during wiring. Test: force a failure whose
+  message holds an invented name and assert the name is absent from the log.
+
+**A5. Stream D.**
+- D1 tests: forged host, `..` path, a `/releases/download/` link, a non-version tag. Each must open
+  only the tag page or `/releases/latest`.
+- D3: build jobs get `contents: read`; the release job keeps `contents: write` and
+  `pull-requests: write`. The job name `test` stays and is not reused. The release job cannot be
+  tested without a tag; the hand-over says so.
+- D4: add a smoke mode (an environment variable read at start-up) that builds the window, fills one
+  generated form, writes a success marker and exits 0, skipping the update check so CI does not
+  inflate the `latest.json` count. The build check runs the built app in that mode.
+- **D5 is cut** (small gain, high-risk files). Dave is told in the hand-over.
+
+**A6. Stream E.** `combine` calls `reader.add_form_topname(...)` per student before `append`, then
+`compress_identical_objects()`. Tests check drawn text per page and one ticked box.
+"Try with sample" generates an invented form and workbook at run time in a new module
+(`sample_files.py`, stream E). No `.spec` change and no redistributed VCAA form.
+
+**A7. Stream F.** The control border is darkened to reach 3:1 on paper; disabled text is exempt from
+4.5:1 and the test says so. Row height 32 is a minimum that still grows with font size. F3's test
+loads 20 pages from the disk cache and asserts at most 5 stay in memory.
+
+**A8. Stream G moves to after Stage 3**, because the screens it describes change. Only the privacy
+wording is corrected early (coordinator, Stage 2.5).
+
+**A9. Stage 3.**
+- S1: analysis runs without dialogs, before auto-mapping, using guessed types, with an inline
+  "Review field types" link. The same PDF is never re-analysed (that would discard unsaved mappings).
+  PyMuPDF stays on the main thread. Double generation is stopped by a running flag, not button state.
+  Test: call start twice and toggle a row mid-run; assert one worker and exactly N files.
+- S7 follows S1 directly. Only file reading goes off-thread, guarded by a load token so a slow old
+  load cannot replace a new one. `verify_e2e` waits on load completion, not a timer.
+
+**A10. Fonts are checked in the built macOS app (Tk 8.6), not only the dev run (Tk 9).**
+
 ## Do not build
 
 Web or cloud version; Compass or CASES21 logins; emailing PDFs; AI column matching; usage tracking;
