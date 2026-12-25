@@ -225,3 +225,50 @@ class TestAStudentCalledNan:
         import pdf_generator
         source = inspect.getsource(pdf_generator)
         assert "'nan'" not in source and '"nan"' not in source
+
+
+# ── Preflight uses the same blank rule for ticks and dropdowns as generation ─
+
+class TestPreflightBlankChoiceRule:
+
+    @staticmethod
+    def _field(name, ftype, **extra):
+        from models import PDFField
+        return PDFField(field_name=name, field_type=ftype, page=1, length=None,
+                        is_combed=False, combed_fields=[], rect=(0, 0, 10, 10),
+                        excel_column=name, **extra)
+
+    @pytest.mark.parametrize('word', ['N/A', 'n/a', 'NA', 'None', 'null', 'nan', '#N/A'])
+    @pytest.mark.parametrize('ftype, extra', [
+        ('CheckBox', {'on_states': ['Yes']}),
+        ('RadioButton', {'on_states': ['Male', 'Female']}),
+        ('ComboBox', {'options': ['VIC', 'NSW']}),
+        ('ListBox', {'options': ['Maths']}),
+    ])
+    def test_a_word_that_means_nothing_is_not_reported(self, ftype, extra, word):
+        """Generation leaves the box alone for these, so there is nothing to fix."""
+        from preflight import run_preflight
+        df = pd.DataFrame({'Pick': [word]}, dtype=str)
+        assert run_preflight(df, [self._field('Pick', ftype, **extra)]) == []
+
+    def test_a_real_option_called_none_is_still_checked(self):
+        """"None" is an answer on this form, so a wrong value beside it is reported
+        and "None" itself is accepted."""
+        from preflight import run_preflight
+        radio = self._field('Pick', 'RadioButton', on_states=['None', 'Some'])
+        df = pd.DataFrame({'Pick': ['none', 'N/A', 'Lots']}, dtype=str)
+        found = [(f.row, f.code) for f in run_preflight(df, [radio])]
+        assert found == [(4, 'bad_tick')]
+
+    def test_a_value_that_ticks_nothing_is_still_an_error(self):
+        from preflight import run_preflight
+        box = self._field('Pick', 'CheckBox', on_states=['Yes'])
+        df = pd.DataFrame({'Pick': ['maybe']}, dtype=str)
+        assert [(f.row, f.code, f.severity) for f in run_preflight(df, [box])] == [
+            (2, 'bad_tick', 'error')]
+
+    def test_generation_agrees(self, tmp_path):
+        """The rule preflight now shares: these cells leave the box untouched."""
+        from field_values import is_blank_choice
+        assert is_blank_choice('N/A', ['Yes'])
+        assert not is_blank_choice('None', ['None', 'Some'])

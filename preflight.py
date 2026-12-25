@@ -10,7 +10,7 @@ from typing import Callable, List, Optional
 import pandas as pd
 
 from combed_filler import CombedFieldFiller
-from field_values import normalize_button_value, normalize_choice_value
+from field_values import is_blank_choice, normalize_button_value, normalize_choice_value
 
 _SHOWN = 40  # longest piece of a cell value or heading quoted in a message
 
@@ -57,8 +57,10 @@ def _check_cell(field, raw, format_value, encodable):
     text = _cell_text(raw)
 
     if ftype in ("CheckBox", "RadioButton", "ComboBox", "ListBox"):
-        # Same blank rule as generation.
-        if text.lower() in ("", "nan"):
+        # Same blank rule as generation: an empty cell, or a word such as
+        # "N/A" that is not one of the field's own options, leaves it alone.
+        buttons = ftype in ("CheckBox", "RadioButton")
+        if is_blank_choice(raw, field.on_states if buttons else field.options):
             return
         if ftype in ("CheckBox", "RadioButton"):
             if normalize_button_value(raw, field.on_states) is None:
