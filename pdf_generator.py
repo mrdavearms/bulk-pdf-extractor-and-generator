@@ -2793,10 +2793,12 @@ class BulkPDFGenerator:
 
         # Off by default and kept for the session only: it is not a setting.
         self.combine_var_tab3 = tk.BooleanVar(value=False)
+        # The bar is the page colour, not a white card.
+        ttk.Style().configure('Page.TCheckbutton', background=COLORS['bg_base'])
         self.combine_check_tab3 = ttk.Checkbutton(
             self.tab3_actions, text="Also make one combined PDF for printing",
-            variable=self.combine_var_tab3)
-        self.combine_check_tab3.pack(pady=(2, 0))
+            variable=self.combine_var_tab3, style='Page.TCheckbutton')
+        self.combine_check_tab3.pack(pady=(2, 4))
 
         # Generate Button (large CTA)
         self.generate_btn_tab3 = ttk.Button(
@@ -2854,9 +2856,13 @@ class BulkPDFGenerator:
         """Show the progress bar and Cancel while a batch runs; hide them after."""
         if not hasattr(self, 'progress_frame_tab3'):
             return   # no window (tests)
+        if hasattr(self, 'combine_check_tab3'):
+            # The choice was read when the batch began; ticking it now would do nothing.
+            self.combine_check_tab3.config(state=tk.DISABLED if running else tk.NORMAL)
         if running:
             self.cancel_btn_tab3.config(state=tk.NORMAL, text="Cancel")
-            self.progress_frame_tab3.pack(fill=tk.X, before=self.generate_btn_tab3)
+            self.progress_frame_tab3.pack(
+                fill=tk.X, before=getattr(self, 'combine_check_tab3', self.generate_btn_tab3))
         else:
             self.progress_frame_tab3.pack_forget()
 
@@ -2879,10 +2885,11 @@ class BulkPDFGenerator:
             self.results_summary_btn_tab3.pack(side=tk.RIGHT, padx=(8, 4), pady=4)
         else:
             self.results_summary_btn_tab3.pack_forget()
-        # `before=` keeps the panel above the Generate button — a bare pack()
-        # would append it to the bottom of the tab, below the button.
-        self.results_frame_tab3.pack(fill=tk.X, pady=(0, SPACING['element_gap']),
-                                     before=self.generate_btn_tab3)
+        # `before=` keeps the panel above the tick box and the Generate button —
+        # a bare pack() would append it to the bottom of the tab, below the button.
+        self.results_frame_tab3.pack(
+            fill=tk.X, pady=(0, SPACING['element_gap']),
+            before=getattr(self, 'combine_check_tab3', self.generate_btn_tab3))
 
     def _offer_field_type_review(self, show: bool):
         """Show or hide the inline "Review field types" line."""
@@ -3522,16 +3529,23 @@ class BulkPDFGenerator:
         self.validation_text_tab3.config(state=tk.NORMAL)
         self.validation_text_tab3.delete(1.0, tk.END)
 
+        # Problems that change what is printed come first: the box shows a
+        # few lines at a time and these are the ones that must be seen.
+        problems_listed = [f for f in listed if f.severity == 'error']
+        for n, finding in enumerate(problems_listed):
+            self.validation_text_tab3.insert(
+                tk.END, ("\n" if n else "") + finding.message, 'problem')
         if warnings:
-            warning_text = f"{len(warnings)} record(s) have missing critical fields:\n"
+            warning_text = "\n" if problems_listed else ""
+            warning_text += f"{len(warnings)} record(s) have missing critical fields:\n"
             warning_text += "\n".join(warnings[:10])
             if len(warnings) > 10:
                 warning_text += f"\n... and {len(warnings) - 10} more, listed below"
             self.validation_text_tab3.insert(tk.END, warning_text, 'check')
-        for n, finding in enumerate(listed):
+        for n, finding in enumerate(f for f in listed if f.severity != 'error'):
             self.validation_text_tab3.insert(
-                tk.END, ("\n" if (warnings or n) else "") + finding.message,
-                'problem' if finding.severity == 'error' else 'check')
+                tk.END, ("\n" if (problems_listed or warnings or n) else "") + finding.message,
+                'check')
         if not checked:
             self.validation_text_tab3.insert(
                 tk.END, "No rows are selected. Click a row to select it, or press "
@@ -3705,9 +3719,13 @@ class BulkPDFGenerator:
         # Update summary
         total = valid_count + warning_count
         self._load_counts = (total, valid_count, warning_count)
-        self.summary_label_tab3.config(
-            text=f"Loaded {total} records: {valid_count} ready, {warning_count} with warnings"
-        )
+        # The count of rows ready, with problems and to check is in the strip
+        # and under Validation; this line only says what the list holds.
+        summary = f"{total} {'record' if total == 1 else 'records'} in this spreadsheet."
+        if warning_count:
+            summary += (f" {warning_count} {'has' if warning_count == 1 else 'have'} a blank "
+                        "identifier, shown as Missing.")
+        self.summary_label_tab3.config(text=summary)
 
         self.update_selection_count_tab3()
 

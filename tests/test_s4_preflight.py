@@ -202,6 +202,15 @@ class TestTheList:
         assert "Row 5, column 'State': 'Tasmania' is not in the form's list" in text
         assert text.index('Row 3,') < text.index('Row 4,') < text.index('Row 5,')
 
+    def test_problems_are_listed_before_things_to_check(self, tmp_path):
+        """The box shows a few lines at a time: what changes the PDF goes first."""
+        text = _loaded_app(tmp_path, MIXED).validation_text_tab3.text
+        code, tick = text.index('TOOLONG99'), text.index('Perhaps')
+        assert code < tick                         # problems stay in row order
+        for to_check in ('record(s) have missing critical fields', 'next Tuesday', 'Tasmania'):
+            assert tick < text.index(to_check), to_check
+        assert text.index('next Tuesday') < text.index('Tasmania')
+
     def test_errors_and_warnings_have_their_own_colours(self, tmp_path):
         box = _loaded_app(tmp_path, MIXED).validation_text_tab3
         assert box.tag_of('TOOLONG99') == 'problem'
