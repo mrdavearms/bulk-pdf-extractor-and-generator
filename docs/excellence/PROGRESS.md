@@ -167,3 +167,32 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   pins that box. S2 removes it. `models.py` line 272 logs the text of a TypeError from a hand-edited
   template (key names); flagged for the security review. `.claude/skills/verify/SKILL.md` still says
   19 checks.
+
+## Stage 3, S4, S2 and S7 DONE, merged 25 December 2026
+
+- Branch `worktree-agent-ab8e2dd285ef5667f` (69267a4) merged. After the coordinator's test change
+  (f9e1c5d): `pytest tests/ -q` 1028 passed, 122 subtests passed; `verify_e2e: PASSED` (six passes, no
+  message box allowed in any); smoke run from source exit 0 with the run summary workbook beside the
+  three PDFs.
+- S4a check-before-generating report with an inline "Generate anyway / Go back" confirm; S4b run
+  summary workbook (also on Cancel); S4c optional combined PDF for printing; S2 zero `messagebox.`
+  calls left in `pdf_generator.py` and `dialogs.py` (13 existing tests changed from "box shown" to
+  "message shown inline", listed in `docs/excellence/s2-changed-tests.md`); S7 the Load button reads
+  the spreadsheet on a worker thread with a load token.
+- Coordinator's test change: two Stage 1 tests asserted the output folder holds only PDFs. They now
+  allow the run summary workbook and still fail on a `.part` file or any other stray file.
+- Preflight measured at 100 to 150 ms for 500 rows by 60 fields; rechecks are debounced.
+- KNOWN WEAK SPOTS for S6: status bar clipped at 648 px high; results detail shows the full output
+  path; two filled buttons on the Analyse tab; the Generate strip often wraps to two lines; the Map
+  tab's old amber banner repeats the new strip; `Page.TCheckbutton` style belongs in `theme.py`.
+
+## First push and GitHub results, 25 December 2026
+
+- `excellence` pushed to origin (865bbea, then d41f8ac). Nothing else pushed.
+- Build check run 51768397130: `build-check-windows` success, `build-check-macos` success. This is the
+  first proof that the packaged app on both systems starts, fills a form and exits.
+- Tests run 51768397119: Linux success; Windows 4 failures, all in tests written unportably (three
+  compared paths with forward slashes, one used `os.path.relpath` across drives); macOS hung for 47
+  minutes at `tests/test_startup_smoke.py` and was cancelled by the coordinator.
+- Fix pushed in d41f8ac: the four tests made portable; the cross-platform job gets a 20 minute limit
+  and prints where a test is stuck after three minutes. Result of that run: see next entry.
