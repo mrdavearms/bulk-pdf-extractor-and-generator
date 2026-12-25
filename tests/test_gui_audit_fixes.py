@@ -57,12 +57,27 @@ class TestWindowsCsvEncoding(unittest.TestCase):
     O’Brien into O\\x92Brien in the preview, the PDF and the filename."""
 
     def test_csv_fallback_is_cp1252_everywhere(self):
-        from pdf_generator import BulkPDFGenerator
-        source = inspect.getsource(BulkPDFGenerator.load_data_tab3)
-        self.assertNotIn("encoding='latin-1'", source)
-        self.assertNotIn("encoding='latin1'", source)
-        self.assertEqual(source.count("encoding='cp1252'"), 2,
-                         "both the data read and the raw-header re-read need the fallback")
+        """A CSV saved by Excel on Windows keeps its curly quotes in the data
+        and in the headings (the duplicate-heading check reads them too).
+
+        A behaviour test. It replaces one that counted encoding='cp1252' in
+        load_data_tab3's source; the read now lives in data_loading.
+        """
+        import tempfile
+        from pathlib import Path
+        from tests.test_loading_spreadsheets import _app, _load
+        text = ('Surname,Carer’s name,carer’s name\n'
+                'O’Brien-Fixture,Ms O’Brien – Fixture,x\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            csv = Path(tmp) / 'students.csv'
+            csv.write_bytes(text.encode('cp1252'))
+            app = _app(Path(tmp), csv)
+            boxes = _load(app)
+        self.assertFalse(boxes.showerror.called, boxes.showerror.call_args)
+        self.assertEqual(list(app.df.columns), ['Surname', 'Carer’s name', 'carer’s name'])
+        self.assertEqual(list(app.df['Surname']), ['O’Brien-Fixture'])
+        self.assertEqual(list(app.df['Carer’s name']), ['Ms O’Brien – Fixture'])
+        self.assertEqual(app._duplicate_headers, ['Carer’s name'])
 
 
 class TestSamePath(unittest.TestCase):

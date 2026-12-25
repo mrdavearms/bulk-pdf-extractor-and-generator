@@ -3044,50 +3044,18 @@ class BulkPDFGenerator:
                 messagebox.showerror("Error", "The PDF template has no fillable form fields.")
                 return
 
-            # Load Excel data (case-insensitive extension check)
-            chosen_sheet = None
-            if excel_path.lower().endswith('.csv'):
-                # dtype=str mirrors the Excel path — preserves leading zeros on
-                # student IDs and prevents pandas from silently re-formatting
-                # Excel-serial-style date columns.
-                try:
-                    self.df = pd.read_csv(excel_path, dtype=str, encoding='utf-8-sig')
-                except UnicodeDecodeError:
-                    # Excel on Windows writes cp1252. latin-1 never fails to
-                    # decode, but turns curly quotes (O’Brien) and dashes into
-                    # control characters that reach the PDF and the filename.
-                    self.df = pd.read_csv(excel_path, dtype=str, encoding='cp1252')
-            else:
-                with pd.ExcelFile(excel_path) as xl:
-                    sheet_names = xl.sheet_names
-                    if len(sheet_names) == 1:
-                        chosen_sheet = sheet_names[0]
-                    else:
-                        chosen_sheet = self._pick_excel_sheet(sheet_names)
-                        if chosen_sheet is None:
-                            return  # User cancelled the dialog
-                    self.df = xl.parse(chosen_sheet, dtype=str)
-
-            # Clean column names (strip whitespace, lowercase for matching)
-            self.df.columns = [str(col).strip() for col in self.df.columns]
-
-            # pandas has already de-duplicated the headers by now ('Name.1'), so
-            # re-read the raw header row to see what the teacher actually typed.
-            try:
-                if excel_path.lower().endswith('.csv'):
-                    try:
-                        raw_header = pd.read_csv(excel_path, dtype=str, header=None,
-                                                 nrows=1, encoding='utf-8-sig')
-                    except UnicodeDecodeError:
-                        raw_header = pd.read_csv(excel_path, dtype=str, header=None,
-                                                 nrows=1, encoding='cp1252')
-                else:
-                    raw_header = pd.read_excel(excel_path, sheet_name=chosen_sheet,
-                                               dtype=str, header=None, nrows=1)
-                self._duplicate_headers = self.find_duplicate_headers(
-                    list(raw_header.iloc[0]) if not raw_header.empty else [])
-            except Exception:
-                self._duplicate_headers = []   # never block a load over a warning
+            # Load the spreadsheet. data_loading keeps words like "None" and
+            # "N/A" as text, reads UTF-16 CSVs, and raises SpreadsheetError
+            # with a plain sentence when the file cannot be read. It uses no
+            # Tk; the sheet picker runs here, on the main thread.
+            loaded = data_loading.load_table(excel_path)
+            if loaded.df is None:                       # several sheets: ask which
+                chosen_sheet = self._pick_excel_sheet(loaded.sheet_names)
+                if chosen_sheet is None:
+                    return  # User cancelled the dialog
+                loaded = data_loading.load_table(excel_path, sheet=chosen_sheet)
+            self.df = loaded.df
+            self._duplicate_headers = loaded.duplicate_headers
 
             # Create lowercase mapping for field matching
             self.column_mapping = {col.lower(): col for col in self.df.columns}
@@ -3122,6 +3090,13 @@ class BulkPDFGenerator:
             self._refresh_tab2_mappings()
             self._show_load_summary_tab3()
 
+        except data_loading.SpreadsheetError as e:
+            # A plain sentence written for the teacher; it holds none of the
+            # file's contents. Only the kind of error goes to app.log.
+            self.logger.warning("Spreadsheet not loaded: %s", type(e).__name__)
+            self._load_failed_tab3(
+                f"{os.path.basename(excel_path)} could not be loaded. {e}")
+            messagebox.showerror("Error", f"Failed to load data:\n{e}")
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Load data failed: %s", crash_summary)
@@ -3156,7 +3131,7 @@ class BulkPDFGenerator:
 
             for display_name, col_name in critical_names.items():
                 val = row_dict.get(col_name.lower(), '') if col_name else ''
-                if pd.isna(val) or str(val).strip() == '' or str(val).lower() == 'nan':
+                if data_loading.is_blank(val):
                     row_warnings.append(display_name)
 
             if row_warnings:
@@ -3301,9 +3276,7 @@ class BulkPDFGenerator:
             for field in self._preview_columns:
                 col_key = (field.excel_column or '').lower()
                 raw = row_dict.get(col_key, '') if col_key else ''
-                val = str(raw).strip() if not pd.isna(raw) else ''
-                if val.lower() == 'nan':
-                    val = ''
+                val = '' if data_loading.is_blank(raw) else str(raw).strip()
                 dyn_values.append(val)
 
             # Skip only rows that are completely empty (trailing formatted rows
@@ -3316,7 +3289,7 @@ class BulkPDFGenerator:
             missing = []
             for display_name, col_name in critical_names.items():
                 val = row_dict.get(col_name.lower(), '') if col_name else ''
-                if pd.isna(val) or str(val).strip() == '' or str(val).strip().lower() == 'nan':
+                if data_loading.is_blank(val):
                     missing.append(display_name)
 
             if missing:
