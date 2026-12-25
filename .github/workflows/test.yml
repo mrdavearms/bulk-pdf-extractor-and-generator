@@ -54,6 +54,14 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pyyaml==6.0.3
 
+      - name: Window start-up test on its own (diagnosis)
+        # Temporary: tells apart "the window test hangs by itself" from "it
+        # hangs only after another test has opened a window in this process".
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 4
+        run: python -m pytest tests/test_startup_smoke.py -v -o faulthandler_timeout=60
+
       - name: Run tests
         # faulthandler_timeout prints where a test is stuck after three minutes.
         run: python -m pytest tests/ -v -o faulthandler_timeout=180
