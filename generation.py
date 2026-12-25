@@ -1,0 +1,366 @@
+"""Filling one PDF and naming the file, for Bulk PDF Generator (no Tk).
+
+Moved unchanged from pdf_generator.py. Each function that was a method of
+BulkPDFGenerator is still reachable there under its old name, which is why
+some keep a ``self`` parameter: BulkPDFGenerator binds them as methods.
+"""
+
+import os
+import re
+from datetime import datetime
+
+import pandas as pd
+from pypdf import PdfWriter
+
+from combed_filler import CombedFieldFiller
+from field_values import normalize_button_value, normalize_choice_value
+from models import PDFField
+
+
+# Date-hint keywords used to auto-detect date fields
+_DATE_KEYWORDS = {'date', 'dob', 'birth', 'born', 'expiry', 'issued', 'due'}
+
+# Smallest number treated as an Excel date serial. 10000 is 18/05/1927 — no
+# date a school types is earlier — while the plain numbers a teacher puts in
+# a Date-typed box (a day of 21, a month of 4, a year of 2008) all sit below
+# it and must pass through untouched.
+MIN_EXCEL_DATE_SERIAL = 10000
+MAX_EXCEL_DATE_SERIAL = 2958465   # 31/12/9999
+
+
+def _guess_data_type(field_name: str) -> str:
+    """Guess a field's data type from its name. Returns 'text', 'number', or 'date'.
+
+    The keyword must START at a word boundary. A plain substring test matched
+    'date' inside 'candidate' (and 'updated', 'mandated', 'consolidated'),
+    which silently converted candidate numbers into 1900s dates. No trailing
+    boundary is required, so 'Birthdate' and 'DueDate' still match.
+    """
+    lower = field_name.lower().replace('_', ' ')
+    pattern = r'\b(?:' + '|'.join(sorted(_DATE_KEYWORDS)) + r')'
+    if not re.search(pattern, lower):
+        return 'text'
+    # A field holding ONE PART of a date ("day of birth", "DOB month",
+    # "dob year" on the VCAA form) is a plain number. Typing it as a Date
+    # ran 21 / 4 / 2008 through the Excel-serial converter and wrote
+    # 20 / 03 / 30/0 into the birth-date boxes.
+    if re.search(r'\b(?:day|month|year)\b', lower):
+        return 'text'
+    return 'date'
+
+
+def field_allowed_values(self, field: PDFField) -> str:
+    """Plain-English 'what do I type in this column?' for a field.
+
+    Generation validates strictly — a checkbox needs a truthy token, a
+    radio needs an exact export value, a dropdown must match an option.
+    Without this, a teacher only discovers the rules from a warning
+    AFTER generating 200 PDFs.
+    """
+    ftype = field.field_type
+
+    if ftype == 'Signature':
+        return 'Cannot be auto-filled — leave blank'
+    if ftype == 'Button':
+        return 'Not a data field — leave blank'
+    if ftype == 'CheckBox':
+        return 'Yes or No  (also accepts Y/N, X, 1/0, TRUE/FALSE)'
+    if ftype == 'RadioButton':
+        if field.on_states:
+            return 'One of: ' + ', '.join(field.on_states)
+        return 'Yes or No'
+    if ftype in ('ComboBox', 'ListBox'):
+        if field.options:
+            return 'One of: ' + ', '.join(field.options)
+        return 'Any text'
+    if field.data_type == 'date':
+        return 'A date, e.g. 25/12/2010'
+    if field.data_type == 'number':
+        return 'A number, e.g. 12'
+    if field.is_combed:
+        capacity = len(field.combed_fields) if field.combed_fields else field.length
+        if capacity:
+            return f'Any text, up to {capacity} characters'
+    return 'Any text'
+
+
+def assign_export_columns(self) -> list:
+    """Give every data field a unique Excel column name, and remember it.
+
+    Writing the chosen name back onto field.excel_column is what makes the
+    exported sheet and the app's mapping agree: previously the export
+    guessed a header while Tab 2 held a different (possibly explicit)
+    mapping, and generation used the mapping — so a teacher could fill the
+    column they were given and still get a blank PDF.
+
+    Signature/Button fields are not data — they get no column.
+    """
+    columns = []
+    used = {}
+
+    for field in self.analyzed_fields:
+        if field.field_type in ('Signature', 'Button'):
+            field.excel_column = None
+            continue
+
+        name = field.excel_column or self.smart_guess_excel_column(field.field_name)
+        key = name.lower()
+        if key in used:
+            used[key] += 1
+            name = f"{name} ({used[key]})"
+        else:
+            used[key] = 1
+
+        field.excel_column = name
+        columns.append(name)
+
+    return columns
+
+
+def find_missing_fields(analyzed_fields, pdf_field_names) -> list:
+    """Analysed fields that do not exist in the PDF being filled.
+
+    pypdf silently ignores field names it cannot find, so a stale template
+    (or a PDF swapped on Tab 3 after analysis) produces blank PDFs that
+    report success. Signature/Button fields are never written, so their
+    absence is not a problem.
+    """
+    live = {str(name) for name in (pdf_field_names or [])}
+    if not live:
+        return []
+
+    missing = []
+    for field in analyzed_fields or []:
+        if field.field_type in ('Signature', 'Button'):
+            continue
+        names = field.combed_fields or [field.field_name]
+        if not any(name in live for name in names):
+            missing.append(field.field_name)
+    return missing
+
+
+def _generate_single_pdf(self, ctx, row_data, output_path):
+    """Generate a single PDF with combed field support.
+
+    THREAD SAFETY: This method runs on the generation worker thread.
+    It must only access local variables and the immutable *ctx* snapshot
+    dict — never read or write any ``self.*`` attribute directly, with
+    one documented exception: ``self.logger`` is safe to call from any
+    thread (logging.Logger and RotatingFileHandler both acquire internal
+    locks). All UI updates must be dispatched via ``self.root.after()``.
+
+    The PdfReader is opened once per batch in ``run_generation_tab3`` and
+    handed in via ``ctx['_reader']`` — re-opening per student was the
+    dominant cost on large batches (C3).
+    """
+    reader = ctx['_reader']
+    writer = PdfWriter()
+
+    # Clone the PDF from the shared reader. Safe on pypdf 3.x+ — the
+    # reader's internal page cache is populated read-only after first
+    # access, so writer.append() does not mutate the reader. Requires the
+    # pypdf>=3.0 pin in requirements.txt.
+    writer.append(reader)
+
+    field_values = {}      # text + valid choice values (plain strings)
+    button_values = {}     # checkbox/radio values (NameObject)
+    warnings_out = []      # per-field problems to report to the user
+
+    if ctx['analyzed_fields']:
+        combed_filler = CombedFieldFiller(settings={
+            'padding': ctx['combed_padding'],
+            'align': ctx['combed_align'],
+        })
+        row_raw_lower = {str(col).lower(): val for col, val in row_data.items()}
+
+        for field in ctx['analyzed_fields']:
+            if not field.excel_column:
+                # "-- not mapped --" / Clear All Mappings means leave it
+                # blank. Auto-Map has already given every by-name match
+                # an explicit mapping, so nothing is lost by not falling
+                # back to the field name here.
+                continue
+            raw_val = row_raw_lower.get(field.excel_column.lower())
+            if raw_val is None:
+                continue
+
+            ftype = field.field_type
+
+            if ftype == 'Signature':
+                if str(raw_val).strip():
+                    warnings_out.append(
+                        f"{field.field_name}: signature fields cannot be "
+                        f"auto-filled (skipped)")
+                continue
+
+            if ftype == 'Button':
+                # Push button (e.g. "Print Form") — an action control, not a
+                # data field. Writing a value can corrupt its /AS state.
+                continue
+
+            if ftype in ('CheckBox', 'RadioButton'):
+                if str(raw_val).strip().lower() in ('', 'nan'):
+                    continue  # blank cell: leave the field at its existing state
+                name_val = normalize_button_value(raw_val, field.on_states)
+                if name_val is None:
+                    warnings_out.append(
+                        f"{field.field_name}: could not interpret "
+                        f"'{raw_val}' as a tick value (left unchanged)")
+                    continue
+                button_values[field.field_name] = name_val
+                continue
+
+            if ftype in ('ComboBox', 'ListBox'):
+                if str(raw_val).strip().lower() in ('', 'nan'):
+                    continue  # blank cell: leave the field empty
+                value, matched = normalize_choice_value(raw_val, field.options)
+                if not value:
+                    continue
+                if not matched and field.options:
+                    warnings_out.append(
+                        f"{field.field_name}: '{value}' is not one of the "
+                        f"allowed options: {', '.join(field.options)}")
+                field_values[field.field_name] = value
+                continue
+
+            # Text / combed text
+            value = self.format_value_tab3(raw_val, data_type=field.data_type)
+            if not value:
+                continue
+            if field.is_combed:
+                # fill_field() truncates over-long values silently — that is
+                # real data loss on a legal-name field, so say so.
+                check = combed_filler.validate_overflow(field, value)
+                if check['will_truncate']:
+                    capacity = (len(field.combed_fields)
+                                if field.combed_fields else field.length)
+                    warnings_out.append(
+                        f"{field.field_name}: '{value}' is too long "
+                        f"({check['original_length']} characters, room for "
+                        f"{capacity}) — saved as '{check['truncated_text']}'")
+            field_values.update(combed_filler.fill_field(field, value))
+
+    else:
+        row_dict_lower = {str(col).lower(): val for col, val in row_data.items()}
+        for pdf_field in ctx['pdf_fields']:
+            pdf_field_lower = pdf_field.lower()
+            if pdf_field_lower in row_dict_lower:
+                inferred_type = _guess_data_type(pdf_field)
+                val = self.format_value_tab3(row_dict_lower[pdf_field_lower], data_type=inferred_type)
+                field_values[pdf_field] = val
+
+    if not field_values and not button_values:
+        warnings_out.append(
+            "no spreadsheet data reached any field — the PDF is blank "
+            "(check the mappings on Tab 2)")
+
+    # Split comb single-fields out of the text bucket (unchanged logic).
+    comb_field_names = set()
+    if ctx['analyzed_fields']:
+        for f in ctx['analyzed_fields']:
+            if f.is_combed and not f.combed_fields:
+                comb_field_names.add(f.field_name)
+
+    regular_values = {k: v for k, v in field_values.items()
+                      if k not in comb_field_names}
+    comb_values = {k: v for k, v in field_values.items()
+                   if k in comb_field_names}
+
+    for page in writer.pages:
+        if regular_values:
+            writer.update_page_form_field_values(
+                page, regular_values, auto_regenerate=False)
+        if comb_values:
+            writer.update_page_form_field_values(
+                page, comb_values, auto_regenerate=True)
+        if button_values:
+            # NameObject + auto_regenerate=True is the only combination that
+            # actually ticks a checkbox/radio (proven 2026-06-19).
+            writer.update_page_form_field_values(
+                page, button_values, auto_regenerate=True)
+
+    # Write to a .part file, then rename: a full disk, a sync hiccup or the
+    # window closing mid-write must never leave a truncated PDF that looks
+    # finished.
+    part_path = output_path + '.part'
+    try:
+        with open(part_path, 'wb') as f:
+            writer.write(f)
+        os.replace(part_path, output_path)
+    except BaseException:
+        try:
+            os.remove(part_path)
+        except OSError:
+            pass
+        raise
+
+    return warnings_out
+
+
+def format_value_tab3(val, data_type: str = "text"):
+    """Format a value for PDF insertion.
+
+    Args:
+        val: The raw cell value from pandas.
+        data_type: One of 'text', 'number', or 'date'.
+                   When 'date', Excel serial numbers are converted
+                   to Australian DD/MM/YYYY format.
+    """
+    if pd.isna(val):
+        return ""
+
+    # Handle datetime objects (Australian format) regardless of data_type
+    if isinstance(val, (datetime, pd.Timestamp)):
+        return val.strftime('%d/%m/%Y')
+
+    # Date type: handle pandas-stringified datetimes e.g. "2024-05-01 00:00:00"
+    # (occurs when dtype=str is used on read_excel — Timestamps become strings)
+    if data_type == "date" and isinstance(val, str):
+        for fmt in ('%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d'):
+            try:
+                return datetime.strptime(val.strip(), fmt).strftime('%d/%m/%Y')
+            except ValueError:
+                pass
+        # Handle numeric serial strings produced by dtype=str
+        # (e.g. "45000" or "45000.0" instead of a formatted date)
+        try:
+            serial = int(float(val.strip()))
+            if MIN_EXCEL_DATE_SERIAL <= serial <= MAX_EXCEL_DATE_SERIAL:
+                from datetime import timedelta
+                excel_epoch = datetime(1899, 12, 30)
+                date_obj = excel_epoch + timedelta(days=serial)
+                return date_obj.strftime('%d/%m/%Y')
+        except (ValueError, TypeError):
+            pass
+
+    # Date type: convert Excel serial numbers to DD/MM/YYYY
+    if data_type == "date" and isinstance(val, (int, float)):
+        serial = int(val)
+        # Realistic Excel date serials only (see MIN_EXCEL_DATE_SERIAL)
+        if MIN_EXCEL_DATE_SERIAL <= serial <= MAX_EXCEL_DATE_SERIAL:
+            try:
+                from datetime import timedelta
+                # Excel epoch is 1899-12-30 (accounts for the 1900 leap-year bug)
+                excel_epoch = datetime(1899, 12, 30)
+                date_obj = excel_epoch + timedelta(days=serial)
+                return date_obj.strftime('%d/%m/%Y')
+            except (ValueError, OverflowError):
+                pass  # Fall through to string conversion
+
+    # Number type: strip trailing .0 from whole numbers
+    if data_type == "number" and isinstance(val, float) and val == int(val):
+        return str(int(val))
+
+    # Number type (string path): data files load with dtype=str, so whole
+    # numbers arrive as strings like "45.0". Strip only a trailing .0/.00 —
+    # leaving leading zeros (e.g. student IDs "00045") and genuine decimals
+    # ("3.50") untouched.
+    if data_type == "number" and isinstance(val, str):
+        s = val.strip()
+        if re.fullmatch(r'-?\d+\.0+', s):
+            return s.split('.', 1)[0]
+
+    # Convert to string and clean. Note: no `== 'nan'` string check —
+    # pd.isna() above already catches genuine missing values under
+    # dtype=str, and 'Nan' is a real given name that this would erase.
+    return str(val).strip()
