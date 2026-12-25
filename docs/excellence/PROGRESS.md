@@ -237,3 +237,41 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   list; the cancelled and none-selected strips sit above the old results panel; the About text has
   an em-dash; the line under the list ("N have a blank identifier") is not recounted after a match
   changes; Tk 8.6 and Windows key bindings, wheel scrolling and focus rings are untested on screen.
+
+## PAUSED for the night, 25 December 2026, about 11:45 pm
+
+Paused on a relayed request from the ClearView coordinating session quoting Dave. Check with Dave in
+this thread before resuming. All background agents and commands were stopped by the coordinator.
+
+State when paused:
+- `excellence` is at 0deb38f plus this note, pushed. Main checkout clean.
+- GitHub at 0deb38f: Build check green on Windows and macOS. Tests: Linux green, Windows green,
+  macOS FAILED (run 51786424412). The failing test was not read before the pause. Before this
+  commit it was `tests/test_s5_keyboard.py` on macOS with Tk 8.6: Return on the Home "How it works"
+  link did nothing (`help_view` stayed None). The `focus_force()` change in 0deb38f was a guess and
+  may not have fixed it.
+- Local macOS build (Python 3.14, Tk 9): built, and the built app passed a smoke run (3 PDFs and a
+  run summary). The look under Tk 8.6 is still unchecked.
+- Coordinator viewed all 96 after-screenshots as contact sheets of six, and five at full size.
+  `A_16c_clean_bottom.png` shows the stale "Missing" fault that 63befcd fixed, so that scene needs
+  retaking.
+
+Stopped part way, results lost unless noted (each must be started again from the top):
+- Review A (data and generation code), review B (window code and changed tests), review C (security
+  and privacy): no report received. Briefs are in the session transcript.
+- Screenshot checker: no file written.
+- Documents writer (Sonnet): partial edits saved as one work-in-progress commit on branch
+  `worktree-agent-aa4123899e5642625` (README, CHANGELOG, ARCHITECTURE.md, docs/PROJECT_REFERENCE.md,
+  docs/index.html, the verify skill, a new RELEASE_NOTES_DRAFT.md). Unfinished and unreviewed. Not
+  merged.
+- Stretch builder (file name pattern, find a moved PDF): stopped while still reading. Nothing written.
+
+Exact next steps on resuming:
+1. Read the macOS failure: `gh run view 51786424412 --log-failed`, fix it, push, confirm green.
+2. Start the three reviews and the screenshot checker again.
+3. Finish the documents from the work-in-progress branch (or restart the writer), then fact-check.
+4. Start the stretch builder again.
+5. Then: fix review findings, retake the stale screenshot, record the keyboard-only run, open the
+   draft pull request into `test` (not merged), write the six-part hand-over.
+
+Still open: Dependabot alert 57 (pillow, medium, no fixed version published yet).
