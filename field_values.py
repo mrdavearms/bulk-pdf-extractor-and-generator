@@ -13,6 +13,32 @@ from pypdf.generic import NameObject
 TRUTHY = {"yes", "y", "true", "t", "1", "x", "✓", "✔", "on", "checked"}
 FALSEY = {"no", "n", "false", "f", "0", "", "off", "unchecked", "nan"}
 
+# Words a teacher types to mean "nothing here" (lowercased). In a text field
+# they print as typed. In a tick or dropdown column they mean "leave it
+# alone", unless the form really has an option with that name.
+NA_WORDS = {"n/a", "na", "none", "null", "nan", "-nan", "#n/a", "#na",
+            "#n/a n/a", "<na>", "-1.#ind", "-1.#qnan", "1.#ind", "1.#qnan"}
+
+
+def is_blank_choice(raw, allowed: List[str]) -> bool:
+    """True when a tick/dropdown cell should leave its field untouched.
+
+    A missing or empty cell is blank. So is an "N/A"-style word, unless it
+    matches (ignoring case and outer spaces) one of *allowed*: the field's
+    on-states for a checkbox or radio group, its options for a dropdown or
+    list.
+    """
+    if raw is None:
+        return True
+    if isinstance(raw, float) and raw != raw:   # NaN: a blank spreadsheet cell
+        return True
+    s = str(raw).strip().lower()
+    if s == "":
+        return True
+    if s in NA_WORDS:
+        return not any(s == str(a).strip().lower() for a in (allowed or []))
+    return False
+
 
 def normalize_button_value(raw, on_states: List[str]) -> Optional[NameObject]:
     """Map a spreadsheet value to a checkbox/radio appearance state.
