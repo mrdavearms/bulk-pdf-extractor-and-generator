@@ -21,3 +21,5 @@ are in `PLAN.md`. Each entry: date, choice, why, how to undo.
   value not understood" are errors; the rest are warnings. Why: those two lose data in the PDF.
 - 25 Dec 2026. `combine` runs pypdf's duplicate-object pass five times, not once. Why: measured; one
   pass left shared images copied per student (369 KB against 128 KB).
+- 25 Dec 2026. `test.yml` installs `pyyaml==6.0.3` beside pytest, for `tests/test_workflows.py`. It is a
+  test-only tool and is not in `requirements.txt`, so it is not shipped. Dependabot will not bump it.

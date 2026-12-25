@@ -48,3 +48,15 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
 - New modules `preflight.py`, `run_summary.py`, `combine_pdf.py`, `sample_files.py`. Nothing calls them
   yet; wiring is in `docs/excellence/wiring/E.md` (Stage 3, S4 and S3).
 - Not verified: the combined PDF in Adobe Reader, Preview or Edge; radio groups through `combine`.
+
+## Stage 2, stream D part 1 (build pipeline) DONE, merged 25 December 2026
+
+- Branch `worktree-agent-ac04b3a52770c77bf` (53c7941) merged. `pytest tests/ -q`: 292 passed.
+- `release.yml`: five actions pinned to commit hashes, write access on the `release` job only, tag name
+  passed through `env`. The coordinator read every changed line; the release body, asset names,
+  `latest.json` and trigger are unchanged.
+- New `build-check.yml`, `smoke_mode.py`, `tests/test_workflows.py` (9 failed before hardening).
+- NOT TESTED: the `release` job (needs a `v*` tag, Dave only) and `build-check.yml` (runs on first push).
+- Wiring owed (Stage 2.5): `docs/excellence/wiring/D.md`. Smoke mode MUST be wired into `main()` before
+  `excellence` is pushed, or the build check hangs and makes a real update check.
+- Still to do in stream D: D1 (update link), D2 (off switch), after Stage 1.
