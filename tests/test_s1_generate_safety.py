@@ -196,7 +196,8 @@ class TestCancel:
         call = app.generation_complete_tab3.call_args
         assert call[0][0] == 1                      # one PDF created
         assert call[1] == {'stopped_of': len(ROWS)}
-        files = os.listdir(_out_dir(tmp_path))
+        # The run summary workbook is written on Cancel too; nothing else may be there.
+        files = [n for n in os.listdir(_out_dir(tmp_path)) if not n.startswith('Run summary ')]
         assert len(files) == 1 and files[0].endswith('.pdf'), files   # no .part left
 
     def test_a_finished_batch_is_not_reported_as_stopped(self, tmp_path):

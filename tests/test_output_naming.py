@@ -282,7 +282,9 @@ class TestExistingFilesAreKept:
     def test_no_part_files_are_left_behind(self, tmp_path):
         app = _app(tmp_path, [ADA, MATEO])
         _success, folder, _errors, _warnings = _generate(app)
-        assert [n for n in os.listdir(folder) if not n.endswith('.pdf')] == []
+        # The run summary workbook is the one non-PDF file a batch writes.
+        assert [n for n in os.listdir(folder)
+                if not n.endswith('.pdf') and not n.startswith('Run summary ')] == []
 
 
 # ── Where the files go ───────────────────────────────────────────────────────
