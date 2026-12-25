@@ -143,3 +143,16 @@ break-and-restore check was run on them:
 - `test_update_check.py::TestCertificateFallback::test_windows_tries_system_store_first`: removed the Windows branch of the trust-store order in `updates._ssl_contexts`. Failed with: `AssertionError: Lists differ: ['/Users/davidarmstrong/Antigravity/VCAA_P[62 chars]None] != [None, '/Users/davidarmstrong/Antigravity/[62 chars]pem']`
 - `test_mapping_integrity.py::test_find_duplicate_headers`: disabled the duplicate check in `data_loading.find_duplicate_headers`. Failed with: `AssertionError: assert [] == ['Name']`
 - `test_audit_2026_11.py::TestUpdateLinkStaysOnThisRepo::test_foreign_manifest_url_is_replaced`: removed the repository check on the manifest link in `updates.check_for_update`. Failed with: `AssertionError: 'file:///C:/Windows/System32/calc.exe' != 'https://github.com/mrdavearms/bulk-pdf-extractor-and-generator/releases/latest'`
+
+## Stage 2.5 wiring (25 December 2026)
+
+### Source-text tests added
+
+These are new, so they are not in the counts above. Each was seen failing
+before the wiring it guards was written.
+
+| Test | Rule it guards | Reads |
+| --- | --- | --- |
+| `test_wiring_c.py::TestCallbackErrors::test_main_installs_the_hooks_before_the_build_check_takes_over` | `main()` installs the crash hooks before the window exists, and sets the Tk callback handler before `smoke_mode.run` swaps in its own. | `pdf_generator.py: main` |
+| `test_wiring_c.py::TestCaughtErrorsAreLoggedSafely::test_every_handler_logs_the_safe_summary` (7 cases) | Each `except` that ends a button press logs `diagnostics.safe_summary`, never the error. Five of the seven also have a behaviour test beside it. | `pdf_generator.py`: `load_template_config`, `analyze_pdf_fields`, `_render_preview_at_zoom`, `export_mapping_file`, `save_template_config`, `load_data_tab3`, `run_generation_tab3` |
+| `test_wiring_c.py::TestCaughtErrorsAreLoggedSafely::test_nothing_hands_a_caught_error_to_the_logger` | No `logger.exception(` and no `exc_info=` in `pdf_generator.py`. | `pdf_generator.py` (whole file) |

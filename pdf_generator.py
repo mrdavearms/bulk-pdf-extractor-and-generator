@@ -34,13 +34,16 @@ from PIL import Image, ImageTk
 # (pdf_generator.check_for_update, pdf_generator._resolve_data_dir, ...).
 # BulkPDFGenerator must keep calling _resolve_data_dir through THIS module's
 # global: tests/test_startup_smoke.py and scripts/verify_e2e.py patch it here.
-from app_paths import get_resource_path, _resolve_data_dir, _setup_app_logging
+from app_paths import (
+    get_resource_path, _resolve_data_dir, _setup_app_logging, app_logger,
+    usable_templates_dir,
+)
 from updates import (
     _get_build_info, _ssl_contexts, check_for_update, _should_check_for_update,
 )
 
 # Import our new modules
-from models import PDFField, TemplateConfig, AppSettings
+from models import PDFField, TemplateConfig, TemplateLoadError, AppSettings
 from pdf_analyzer import PDFAnalyzer, auto_name_template, PDFPasswordProtected
 from visual_preview import VisualPreviewGenerator, default_cache_dir
 from preview_renderer import PreviewRenderer
@@ -51,6 +54,7 @@ from theme import (
 )
 from markdown_renderer import load_and_render
 import data_loading
+import diagnostics
 import generation
 import smoke_mode
 from generation import (
@@ -125,20 +129,24 @@ class BulkPDFGenerator:
 
         # Settings — resolve data dir with fallback for network-redirected Documents
         _data_dir = _resolve_data_dir()
+
+        # Logging first, so a failure in anything below is on record.
+        self.logger = _setup_app_logging(_data_dir)
+        self.logger.info("BulkPDFGenerator started (build %s)", _version_tag)
+
         self.settings_file = os.path.join(_data_dir, 'settings.json')
         self.settings = self.load_settings()
 
-        # If templates_directory still points to the Documents default, remap it to
-        # the resolved data dir (covers the fallback case transparently).
-        _docs_default = os.path.expanduser("~/Documents/BulkPDFGenerator/templates")
-        if self.settings.templates_directory == _docs_default:
-            self.settings.templates_directory = os.path.join(_data_dir, 'templates')
-
-        # Ensure templates directory exists
-        os.makedirs(self.settings.templates_directory, exist_ok=True)
-
-        self.logger = _setup_app_logging(_data_dir)
-        self.logger.info("BulkPDFGenerator started (build %s)", _version_tag)
+        # A templates folder that exists: the saved one, or <data dir>/templates
+        # when the saved one is the Documents default or cannot be used today.
+        # Never raises. The saved folder stays what is written to settings.json.
+        _templates = usable_templates_dir(self.settings.templates_directory, _data_dir)
+        if _templates.path != self.settings.templates_directory:
+            self.settings.use_templates_directory_for_session(_templates.path)
+        if _templates.reason in ('fallback', 'temporary'):
+            self.logger.warning(
+                "Saved templates folder could not be used; using a %s folder this session",
+                _templates.reason)
 
         # Current state
         self.current_template: Optional[TemplateConfig] = None
@@ -173,6 +181,11 @@ class BulkPDFGenerator:
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
 
         self.setup_ui()
+
+        # A settings file that was damaged or could not be opened: one plain
+        # line in the status bar. Never a message box at start-up.
+        if self._settings_notice:
+            self._set_status_bar(self._settings_notice, 'warning')
 
         # Non-intrusive once-per-day update check, deferred so the window paints
         # first. Result surfaces as an inline banner (never a modal pop-up).
@@ -295,15 +308,48 @@ class BulkPDFGenerator:
             pass
 
     def load_settings(self) -> AppSettings:
-        """Load app settings or create defaults."""
-        if os.path.exists(self.settings_file):
-            return AppSettings.from_file(self.settings_file)
-        else:
-            # Create default settings
-            settings = AppSettings.get_defaults()
-            os.makedirs(os.path.dirname(self.settings_file), exist_ok=True)
-            settings.save_to_file(self.settings_file)
-            return settings
+        """Load app settings or create defaults. Never raises.
+
+        A damaged file keeps its valid values and is copied to settings.json.bad
+        first; a file that cannot be opened right now gives defaults that refuse
+        to save, so the real file is not replaced (see AppSettings.load).
+        """
+        outcome = AppSettings.load(self.settings_file)
+        self.settings_load_status = outcome.status   # 'ok' | 'missing' | 'repaired' | 'unreadable'
+        self._settings_notice = self._settings_notice_for(outcome)
+        if outcome.status in ('repaired', 'unreadable'):
+            # outcome.detail holds key names only; never log bad_copy (a path).
+            self.logger.warning("Settings %s: %s", outcome.status, outcome.detail)
+        if outcome.status in ('missing', 'repaired') and outcome.may_save:
+            # First run, or write the repaired values back (the original is in .bad).
+            try:
+                outcome.settings.save_to_file(self.settings_file)
+            except OSError:
+                pass  # read-only data folder: carry on with what is in memory
+        return outcome.settings
+
+    @staticmethod
+    def _settings_notice_for(outcome) -> str:
+        """The line shown in the status bar after start-up, or '' for none."""
+        if outcome.status == 'unreadable':
+            return ("Your settings could not be read just now, so defaults are in "
+                    "use and nothing will be saved this session.")
+        if outcome.status == 'repaired' and outcome.bad_copy:
+            return (f"Your settings file was damaged. A copy was kept as "
+                    f"{os.path.basename(outcome.bad_copy)} and the readable settings "
+                    f"were restored.")
+        if outcome.status == 'repaired':
+            return ("Your settings file was damaged and a copy could not be kept, "
+                    "so nothing will be saved this session.")
+        return ''
+
+    def _callback_failed(self, _error_name=None):
+        """A button press or timer raised: one plain line, never a message box.
+
+        Called by the Tk error handler set in main(), after it has written
+        the error's type and code location to app.log.
+        """
+        self._set_status_bar("Something went wrong. The details are in app.log.", 'error')
 
     def prompt_school_setup(self):
         """Show school setup dialog (first launch only)."""
@@ -317,10 +363,18 @@ class BulkPDFGenerator:
         if dialog.result_name:
             self.settings.school_name = dialog.result_name
             self.settings.school_year = dialog.result_year
-            self.settings.save_to_file(self.settings_file)
-            self.update_status(
-                f"School set: {dialog.result_name} ({dialog.result_year})", 'success'
-            )
+            try:
+                saved = self.settings.save_to_file(self.settings_file)
+            except OSError:
+                saved = False
+            if saved:
+                self.update_status(
+                    f"School set: {dialog.result_name} ({dialog.result_year})", 'success'
+                )
+            else:
+                self.update_status(
+                    "School set for this session only (settings could not be saved)", 'warning'
+                )
             # Update header if it's showing
             if hasattr(self, 'header_school'):
                 self.header_school.config(
@@ -800,7 +854,8 @@ class BulkPDFGenerator:
         if getattr(self, "_update_check_started", False):
             return  # one attempt per launch, however it turns out
         today = datetime.now().date().isoformat()
-        if not _should_check_for_update(self.settings.last_update_check, today):
+        if not _should_check_for_update(self.settings.last_update_check, today,
+                                        enabled=self.settings.update_check_enabled):
             return
         self._update_check_started = True
 
@@ -1171,7 +1226,14 @@ class BulkPDFGenerator:
             # Switch to Tab 2 or 3
             self.notebook.select(3)  # Go to Generate tab
 
+        except TemplateLoadError as error:
+            # error.detail holds key names only; str(error) holds the file's path.
+            self.logger.warning("Template not loaded (%s): %s", error.kind, error.detail)
+            self.update_status(f"Failed to load template", 'error')
+            messagebox.showerror("Error", f"Failed to load template:\n{error.user_message}")
         except Exception as e:
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Load template failed: %s", crash_summary)
             self.update_status(f"Failed to load template", 'error')
             messagebox.showerror("Error", f"Failed to load template:\n{str(e)}")
 
@@ -1245,6 +1307,8 @@ class BulkPDFGenerator:
             )
             return
         except Exception as e:
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Analyse PDF failed: %s", crash_summary)
             self._close_preview_generator()  # Guarantee cleanup on error
             self.update_status(f"Analysis failed: {str(e)}", 'error')
             messagebox.showerror("Error", f"Failed to analyze PDF:\n{str(e)}")
@@ -1582,10 +1646,11 @@ class BulkPDFGenerator:
                 self.preview_canvas.config(scrollregion=(0, 0, canvas_width, canvas_height))
                 self.preview_canvas.create_image(canvas_width // 2, canvas_height // 2,
                                                  image=self.preview_image, anchor=tk.CENTER)
-        except Exception:
+        except Exception as error:
             # Windowed .exe has no console, so a print() would be lost.
             # Route to the rotating log file like all other diagnostics.
-            self.logger.exception("Zoom render failed")
+            crash_summary = diagnostics.safe_summary(error)
+            self.logger.error("Zoom render failed: %s", crash_summary)
 
     def on_field_selected(self, event):
         """Handle field selection in Tab 1 - show visual preview.
@@ -1874,6 +1939,8 @@ class BulkPDFGenerator:
             messagebox.showinfo("Export Successful", f"Mapping file saved to:\n{filepath}")
 
         except Exception as e:
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Export mapping failed: %s", crash_summary)
             messagebox.showerror("Error", f"Failed to export mapping file:\n{str(e)}")
 
     def smart_guess_excel_column(self, pdf_field_name: str) -> str:
@@ -1968,6 +2035,8 @@ class BulkPDFGenerator:
             self.populate_recent_templates()
 
         except Exception as e:
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Save template failed: %s", crash_summary)
             messagebox.showerror("Error", f"Failed to save template config:\n{str(e)}")
 
     # ========== TAB 2: MAP FIELDS ==========
@@ -3054,6 +3123,8 @@ class BulkPDFGenerator:
             self._show_load_summary_tab3()
 
         except Exception as e:
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Load data failed: %s", crash_summary)
             self._load_failed_tab3(
                 f"{os.path.basename(excel_path)} could not be loaded.")
             messagebox.showerror("Error", f"Failed to load data:\n{str(e)}")
@@ -3576,7 +3647,8 @@ class BulkPDFGenerator:
 
         except Exception as e:
             err_msg = str(e)  # Capture before 'e' goes out of scope (PEP 3110)
-            self.logger.exception("Generation batch failed")
+            crash_summary = diagnostics.safe_summary(e)
+            self.logger.error("Generation batch failed: %s", crash_summary)
             self._post_to_ui(self._batch_ended_tab3, self._show_generation_error, (err_msg,))
 
     # Moved to generation.py; same functions under their old names.
@@ -3699,6 +3771,14 @@ class BulkPDFGenerator:
 
 
 def main():
+    # Crash capture before anything else. The hooks write type names and code
+    # locations only (diagnostics.py), so app.log stays free of student data.
+    diagnostics.install(app_logger())
+    if not smoke_mode.requested():
+        # Open app.log now, so a failure while building the window is on record.
+        # (A build-check run opens its own log in its scratch folder instead.)
+        _setup_app_logging(_resolve_data_dir())
+
     # On Windows, set the AppUserModelID BEFORE creating any windows.
     # This tells the Windows taskbar to use the .exe's embedded icon
     # instead of the default tkinter/ttkbootstrap feather icon.
@@ -3713,6 +3793,10 @@ def main():
     enable_high_dpi_awareness()
 
     root = tk.Tk()
+    # Tk reports errors in button commands and after() callbacks here, not
+    # through sys.excepthook. Set before the build-check block below, which
+    # swaps in its own handler for its run.
+    root.report_callback_exception = diagnostics.tk_callback_handler(app_logger())
 
     # Force window to front on launch
     root.lift()
@@ -3745,6 +3829,9 @@ def main():
         smoke_mode.run(root, BulkPDFGenerator)
 
     app = BulkPDFGenerator(root)
+    # Now there is a status bar: also tell the teacher, in one plain line.
+    root.report_callback_exception = diagnostics.tk_callback_handler(
+        app.logger, on_error=app._callback_failed)
     root.mainloop()
 
 
