@@ -50,13 +50,16 @@ class TestFont(unittest.TestCase):
     def test_no_font_sizes_bypass_font(self):
         """A literal (family, size) tuple would skip the macOS scale."""
         import ast
-        repo = Path(__file__).parent.parent
+        from tests._shipped import shipped_sources
         offenders = []
-        for name in ('pdf_generator.py', 'theme.py', 'markdown_renderer.py'):
-            for node in ast.walk(ast.parse((repo / name).read_text(encoding='utf-8'))):
-                if (isinstance(node, ast.keyword) and node.arg == 'font'
-                        and isinstance(node.value, ast.Tuple)):
-                    offenders.append(f'{name}:{node.value.lineno}')
+        font_keywords = 0
+        for name, source in shipped_sources():      # every module, wherever a widget lives
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.keyword) and node.arg == 'font':
+                    font_keywords += 1
+                    if isinstance(node.value, ast.Tuple):
+                        offenders.append(f'{name}:{node.value.lineno}')
+        self.assertGreater(font_keywords, 50, 'the scan must be finding font= arguments')
         self.assertEqual(offenders, [], 'use theme.font() for font sizes')
 
     def test_nothing_is_drawn_under_ten_points(self):

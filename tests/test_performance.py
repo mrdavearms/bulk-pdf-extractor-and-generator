@@ -324,6 +324,12 @@ def test_generation_completion_uses_no_messagebox():
     worker = inspect.getsource(BulkPDFGenerator.run_generation_tab3)
     assert "messagebox" not in worker, \
         "the generation worker must not raise a modal from a background thread"
+    # The worker's naming and filling code now lives in generation.py and
+    # runs on the same background thread.
+    import generation
+    assert "generation.build_output_name(" in worker
+    assert "messagebox" not in inspect.getsource(generation), \
+        "generation.py runs on the worker thread: no modal dialogs"
 
 
 def test_generation_warnings_are_logged():
@@ -359,14 +365,19 @@ def test_window_is_clamped_to_the_screen():
 
 
 def test_no_misleading_button_labels():
-    import inspect
-    import pdf_generator
+    from tests._shipped import shipped_sources
 
-    src = inspect.getsource(pdf_generator)
-    assert "Analyze & Save" not in src, \
-        "that button analyses but does not save the template config"
-    assert "Skip (all Text)" not in src, \
-        "Skip leaves types untouched — it does not set them all to Text"
+    # Every shipped module: the buttons live wherever their screen or dialog does.
+    sources = shipped_sources()
+    for anchor in ("class BulkPDFGenerator", "class FieldTypeAuditDialog(",
+                   "class TemplateNameDialog("):
+        assert any(anchor in src for _name, src in sources), \
+            f"the scan must reach the module that holds {anchor!r}"
+    for name, src in sources:
+        assert "Analyze & Save" not in src, \
+            f"{name}: that button analyses but does not save the template config"
+        assert "Skip (all Text)" not in src, \
+            f"{name}: Skip leaves types untouched — it does not set them all to Text"
 
 
 class TestSizesFollowTheFont(unittest.TestCase):
