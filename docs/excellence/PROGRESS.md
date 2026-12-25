@@ -60,3 +60,18 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
 - Wiring owed (Stage 2.5): `docs/excellence/wiring/D.md`. Smoke mode MUST be wired into `main()` before
   `excellence` is pushed, or the build check hangs and makes a real update check.
 - Still to do in stream D: D1 (update link), D2 (off switch), after Stage 1.
+
+## Stage 2, stream F (design system, icon, preview memory) DONE, merged 25 December 2026
+
+- Branch `worktree-agent-a528e2ac524a0521d` (9fe5ec7) merged. `pytest tests/ -q`: 329 passed,
+  122 subtests passed. `verify_e2e: PASSED`.
+- School ledger tokens live in `theme.py`; every text pair measures 4.96:1 or better; control border
+  darkened to #858F9D (3.06:1 on paper).
+- Preview memory through the disk-cache path: 20 pages and 232 MB before, 5 pages and 58 MB after.
+  The test failed first.
+- New icon: icns 2.3 MB to 200 KB. The coordinator looked at the 16, 32 and 256 px versions and at the
+  Analyse and Generate screens in the new look.
+- Wiring owed (Stage 2.5 and S6): `docs/excellence/wiring/F.md` (cache folder call sites, `#eff6ff`
+  banners, two filled buttons on one screen, emoji status icons, "Sta" heading, loud focus box on a
+  clicked tab).
+- NOT CHECKED: Tk 8.6 (the packaged app) and Windows.

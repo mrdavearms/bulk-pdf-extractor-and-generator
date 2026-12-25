@@ -23,3 +23,7 @@ are in `PLAN.md`. Each entry: date, choice, why, how to undo.
   pass left shared images copied per student (369 KB against 128 KB).
 - 25 Dec 2026. `test.yml` installs `pyyaml==6.0.3` beside pytest, for `tests/test_workflows.py`. It is a
   test-only tool and is not in `requirements.txt`, so it is not shipped. Dependabot will not bump it.
+- 25 Dec 2026. `theme.font()` raises any size under 10 pt to 10 pt. Why: nothing smaller than 10 pt in
+  the design system. Undo: remove the clamp in `theme.py`.
+- 25 Dec 2026. The Inter typeface preference is dropped: Segoe UI on Windows, Helvetica Neue on macOS.
+- 25 Dec 2026. Comb-field rows in tables are ink, not teal. Why: teal rows read as links.
