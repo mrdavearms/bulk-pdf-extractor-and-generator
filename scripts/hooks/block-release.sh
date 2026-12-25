@@ -7,8 +7,11 @@
 # or Python. Exit 2 blocks the command and shows stderr to Claude.
 #
 # This guards against Claude slipping, not against someone set on getting
-# round it: wrappers such as `bash -c` or `env` are not unpicked. GitHub tag
-# protection is the control that cannot be bypassed.
+# round it: wrappers such as `bash -c` or `env` are not unpicked. GitHub's
+# tag ruleset is no backstop for that either: it blocks changing or deleting
+# an existing v* tag, but not creating a new one, and creating one is what
+# publishes. So nothing on GitHub stops a new v* tag; this hook and Dave
+# pushing tags himself are the controls.
 input=$(cat)
 
 # Only look at the command string, not the description.

@@ -1,0 +1,214 @@
+# ============================================================
+# Bulk PDF Generator — build check (publishes nothing)
+# ============================================================
+# Builds the Windows .exe and the macOS .app the same way
+# release.yml does (same pinned dependencies, same PyInstaller,
+# same .spec files), then starts each built app in smoke mode
+# (smoke_mode.py): it opens the real window, fills a tiny
+# invented form for three invented students, writes
+# smoke-ok.txt and exits. The job fails unless that marker
+# appears. The built apps are kept for 7 days as artifacts.
+#
+# This workflow cannot publish: read-only token, no release
+# step, no tag, no update-check manifest. Smoke mode skips the
+# update check, so these runs do not add to the download count
+# that measures real installs.
+#
+# Keep the build steps in step with release.yml
+# (tests/test_workflows.py checks the main lines match).
+# ============================================================
+
+name: Build check
+
+on:
+  push:
+    branches: [excellence]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ── Windows .exe ────────────────────────────────────────────
+  build-check-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # Full history for _generate_version.py
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller==6.22.3
+
+      - name: Bake version info
+        run: python _generate_version.py
+
+      - name: Build .exe
+        run: python -m PyInstaller BulkPDFGenerator.spec --clean --noconfirm
+
+      - name: Start the built app in smoke mode
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist/Bulk PDF Generator.exe")) {
+            Write-Error "Build failed — .exe not found"
+            exit 1
+          }
+          $smoke = Join-Path $env:RUNNER_TEMP "bulkpdf-smoke"
+          New-Item -ItemType Directory -Force -Path $smoke | Out-Null
+          $env:BULKPDF_SMOKE_DIR = $smoke
+          $proc = Start-Process -FilePath "dist/Bulk PDF Generator.exe" -PassThru
+          $null = $proc.Handle   # keep the handle so ExitCode can be read
+          if (-not $proc.WaitForExit(180000)) {
+            Write-Host "The app did not exit within 180 seconds."
+            taskkill /F /T /PID $proc.Id
+            exit 1
+          }
+          Write-Host "Exit code: $($proc.ExitCode)"
+          Get-ChildItem $smoke | ForEach-Object { Write-Host $_.Name }
+          if (Test-Path (Join-Path $smoke "smoke-failed.txt")) {
+            Write-Host "Smoke run failed with:"
+            Get-Content (Join-Path $smoke "smoke-failed.txt")
+          }
+          if (!(Test-Path (Join-Path $smoke "smoke-ok.txt"))) {
+            Write-Error "smoke-ok.txt was not written"
+            exit 1
+          }
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "The app exited with code $($proc.ExitCode)"
+            exit 1
+          }
+          Write-Host "Smoke run passed."
+
+      - name: Rename as a release does
+        shell: pwsh
+        run: |
+          # Same dotted name release.yml gives the file.
+          Rename-Item "dist/Bulk PDF Generator.exe" "Bulk.PDF.Generator.exe"
+          $size = (Get-Item "dist/Bulk.PDF.Generator.exe").Length / 1MB
+          Write-Host "Built: Bulk.PDF.Generator.exe ($([math]::Round($size, 1)) MB)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-check-windows-exe
+          path: dist/Bulk.PDF.Generator.exe
+          retention-days: 7
+          if-no-files-found: error
+
+  # ── macOS .app ──────────────────────────────────────────────
+  build-check-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller==6.22.3
+
+      - name: Install create-dmg
+        run: brew install create-dmg
+
+      - name: Bake version info
+        run: python _generate_version.py
+
+      # release.yml also writes the tag's version into the mac spec here.
+      # There is no tag on a branch build, so the spec's placeholder version
+      # stays. That step is the one build step this check does not cover.
+
+      - name: Build .app
+        run: python -m PyInstaller BulkPDFGenerator_mac.spec --clean --noconfirm
+
+      - name: Ad-hoc code sign
+        run: codesign --force --deep --sign - "dist/Bulk PDF Generator.app"
+
+      - name: Start the built app in smoke mode
+        timeout-minutes: 5
+        run: |
+          APP="dist/Bulk PDF Generator.app/Contents/MacOS/Bulk PDF Generator"
+          if [ ! -x "$APP" ]; then
+            echo "Build failed — .app not found"
+            exit 1
+          fi
+          SMOKE="$RUNNER_TEMP/bulkpdf-smoke"
+          mkdir -p "$SMOKE"
+          BULKPDF_SMOKE_DIR="$SMOKE" "$APP" &
+          PID=$!
+          WAITED=0
+          while kill -0 "$PID" 2>/dev/null; do
+            if [ "$WAITED" -ge 180 ]; then
+              echo "The app did not exit within 180 seconds."
+              kill -9 "$PID" || true
+              exit 1
+            fi
+            sleep 1
+            WAITED=$((WAITED + 1))
+          done
+          CODE=0
+          wait "$PID" || CODE=$?
+          echo "Exit code: $CODE"
+          ls "$SMOKE"
+          if [ -f "$SMOKE/smoke-failed.txt" ]; then
+            echo "Smoke run failed with:"
+            cat "$SMOKE/smoke-failed.txt"
+          fi
+          if [ ! -f "$SMOKE/smoke-ok.txt" ]; then
+            echo "smoke-ok.txt was not written"
+            exit 1
+          fi
+          if [ "$CODE" -ne 0 ]; then
+            echo "The app exited with code $CODE"
+            exit 1
+          fi
+          echo "Smoke run passed."
+
+      - name: Create .dmg installer
+        run: |
+          set +e
+          create-dmg \
+            --volname "Bulk PDF Generator" \
+            --volicon "icon.icns" \
+            --background "dmg_background.png" \
+            --window-pos 200 120 \
+            --window-size 600 400 \
+            --icon-size 80 \
+            --icon "Bulk PDF Generator.app" 150 200 \
+            --app-drop-link 450 200 \
+            --no-internet-enable \
+            "dist/Bulk.PDF.Generator.macOS.dmg" \
+            "dist/Bulk PDF Generator.app"
+          EXIT_CODE=$?
+          set -e
+          if [ $EXIT_CODE -ne 0 ] && [ $EXIT_CODE -ne 2 ]; then
+            echo "create-dmg failed with exit code $EXIT_CODE"
+            exit $EXIT_CODE
+          fi
+          SIZE=$(du -h "dist/Bulk.PDF.Generator.macOS.dmg" | cut -f1)
+          echo "Built: Bulk.PDF.Generator.macOS.dmg ($SIZE)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-check-macos-dmg
+          path: dist/Bulk.PDF.Generator.macOS.dmg
+          retention-days: 7
+          if-no-files-found: error
