@@ -132,3 +132,18 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   calls `check_for_update`.
 - One test skips in CI by design: the check that the embedded v2.19 class text matches the v2.19 tag
   (CI clones without tags). It runs locally.
+
+## Stage 3, S1 (Generate tab safety) DONE, merged 25 December 2026
+
+- Branch `worktree-agent-ab9aad82d469fbcd2` (a0564d9) merged. `pytest tests/ -q`: 847 passed, 122
+  subtests passed. `verify_e2e: PASSED` (three passes: normal, no manual Analyse, Cancel). Smoke run
+  from source in a new folder: exit 0, `smoke-ok.txt`.
+- One batch at a time; ticks and dates correct without a manual Analyse; Cancel; inline confirm on
+  close mid-batch; old results cleared on load; one status strip above the Generate button; dead
+  "Template:" box removed. 21 of 26 new tests failed before the code was written.
+- The coordinator opened the mid-batch screenshot (1000x800) and the results screenshot (1000x648):
+  strip, progress bar, Cancel and Generate are all visible at both sizes.
+- KNOWN WEAK SPOTS: at 1000x648 with results showing, only about 110 px of the scrolling area is left
+  and the footer status bar is clipped; a clean load shows an amber strip when any field is unmapped;
+  message boxes remain beside the strip (S2); "Skip" in the Tab 1 type dialog leaves guessed date
+  types unapplied; "Analyze" spelling and "Excel Data File" label still to fix (S3/S6).
