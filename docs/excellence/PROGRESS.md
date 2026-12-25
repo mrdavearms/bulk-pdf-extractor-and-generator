@@ -89,3 +89,15 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
 - v2.19 settings and template fixtures load with every value asserted (`tests/fixtures/v2_19/`).
 - NOT DONE: `load_table` was not extracted (the sheet picker runs inside the open workbook). Spreadsheet
   reading stays in `load_data_tab3`; stream B supplies reader functions and the coordinator wires them.
+
+## Stage 2.5 wiring, first part, 25 December 2026
+
+- DONE (cc5c442). Smoke mode wired into `main()`; automatic update check skipped in smoke mode; preview
+  cache moved to the local cache folder; Map Fields banners use the theme's info tint.
+  439 passed; `verify_e2e: PASSED`; `BULKPDF_SMOKE_DIR=<clean folder> venv/bin/python pdf_generator.py`
+  wrote `smoke-ok.txt` with three PDFs and exited 0.
+- DONE. Privacy wording corrected in `README.md`, `SECURITY.md` and `docs/index.html`. A search for
+  "no network calls", "no internet access", "does not connect to the internet", "100% offline",
+  "completely offline" and "entirely offline" in those files finds nothing.
+- Blocked once and fixed: the first commit attempt claimed the smoke result in its message before the
+  run had finished. The run was done first, then committed.

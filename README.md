@@ -23,7 +23,7 @@ for you to fill in content. Then use that Excel data to fill in the form in bulk
 > A Principal-developed app for educators and school leaders. Always review all generated outputs before use.
 
 > [!IMPORTANT]
-> **This app runs entirely offline.** It does not connect to the internet, use cloud services, or include any AI tools. Your data never leaves your computer — all processing happens locally on your machine. No accounts, no logins, no telemetry.
+> **Your data never leaves your computer.** All processing happens locally on your machine. The app uses no cloud services and no AI tools, and needs no account or login. The one exception is an update check: once a day the app asks github.com whether a newer version exists. That request sends nothing about you, your school or your students. GitHub sees the computer's internet address, as any website does, and keeps a total count of these requests.
 
 ---
 
@@ -512,9 +512,9 @@ FirstName_Surname_TemplateName SchoolName Year.pdf
 
 | | |
 |---|---|
-| **Fully offline** | The app has no internet access, no network calls, no cloud services, and no external API dependencies. Your data never leaves your computer. |
+| **Works offline** | All processing happens on your computer, with no cloud services and no external API. Your data never leaves your computer. The one exception is an update check: once a day the app asks github.com whether a newer version exists. That request sends nothing about you, your school or your students. GitHub sees the computer's internet address, as any website does, and keeps a total count of these requests. If the computer is offline, the check is skipped and everything else works. |
 | **No accounts** | No logins, no sign-ups, no authentication of any kind. |
-| **No telemetry** | No analytics, no usage tracking, no crash reporting. |
+| **No telemetry** | No analytics and no crash reporting. The app sends no usage data. The only figure anyone sees is GitHub's total count of update checks and downloads. |
 | **No AI** | No machine learning, no generative AI, no data processing beyond simple text formatting. |
 | **Local storage only** | Settings, template configs, and cached preview images are stored in local files. Generated PDFs are saved to a folder you choose. |
 | **No code execution** | Student names, dates, and other data values are treated as plain text strings for PDF field filling. No data is ever evaluated as code. |
@@ -699,7 +699,7 @@ Yes. The app accepts `.xlsx`, `.xls`, and `.csv` files. CSV files are first trie
 
 <br>
 
-No. The app is completely offline. It has no internet access, no network calls, no cloud services, no analytics, and no telemetry. Everything happens locally on your machine. See [Privacy and Security](#privacy-and-security).
+No. Your spreadsheet, your PDFs and everything in them stay on your machine, and the app has no cloud services, analytics or telemetry. The one exception is an update check: once a day the app asks github.com whether a newer version exists. That request sends nothing about you, your school or your students. GitHub sees the computer's internet address, as any website does, and keeps a total count of these requests. See [Privacy and Security](#privacy-and-security).
 
 </details>
 
