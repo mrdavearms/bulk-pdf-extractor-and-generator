@@ -1,6 +1,6 @@
 """Filling one PDF and naming the file, for Bulk PDF Generator (no Tk).
 
-Moved unchanged from pdf_generator.py. Each function that was a method of
+Moved from pdf_generator.py. Each function that was a method of
 BulkPDFGenerator is still reachable there under its old name, which is why
 some keep a ``self`` parameter: BulkPDFGenerator binds them as methods.
 """
@@ -13,7 +13,8 @@ import pandas as pd
 from pypdf import PdfWriter
 
 from combed_filler import CombedFieldFiller
-from field_values import normalize_button_value, normalize_choice_value
+from data_loading import is_blank
+from field_values import is_blank_choice, normalize_button_value, normalize_choice_value
 from models import PDFField
 
 
@@ -26,6 +27,60 @@ _DATE_KEYWORDS = {'date', 'dob', 'birth', 'born', 'expiry', 'issued', 'due'}
 # it and must pass through untouched.
 MIN_EXCEL_DATE_SERIAL = 10000
 MAX_EXCEL_DATE_SERIAL = 2958465   # 31/12/9999
+
+# What a real Excel date cell looks like once the sheet is read as text.
+_DATE_CELL = re.compile(r'\d{4}-\d{2}-\d{2} 00:00:00')
+
+# pypdf draws a text field with the form's own font and embeds none. For the
+# standard fonts forms use (Helvetica and the like) it can draw a value only
+# when every letter of it sits in ONE of these single-byte tables; otherwise
+# each letter outside the font's table is drawn as "?". Measured on the VCAA
+# sample form with pypdf 7.4.0: "Łukasz Žižek" and "Zoë O’Brien" draw,
+# "Nguyễn Thị Ánh" draws as "Nguy?n Th? Ánh" and "李小龙" as "???".
+_DRAW_TABLES = ('cp1252', 'cp1250', 'cp1254', 'cp1257', 'iso8859_15')
+
+
+def _fits(text: str, table: str) -> bool:
+    try:
+        text.encode(table)
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def undrawable_chars(text) -> str:
+    """The letters of *text* that may be drawn as "?" in the PDF, each once.
+
+    '' means the whole value draws. The value stored in the PDF is always
+    correct; only its drawing on screen and paper is affected. Judge a
+    one-box-per-letter field one letter at a time, because each box is drawn
+    on its own.
+    """
+    text = str(text)
+    if any(_fits(text, table) for table in _DRAW_TABLES):
+        return ''
+    return ''.join(dict.fromkeys(c for c in text if not _fits(c, 'cp1252')))
+
+
+def can_draw(text) -> bool:
+    """True when the form's font can draw every letter of *text*.
+
+    The ``encodable`` hook for preflight.run_preflight.
+    """
+    return undrawable_chars(text) == ''
+
+
+def _draw_warning(field_name, written) -> list:
+    """The warning for values pypdf cannot draw, or [] when all of them draw.
+
+    *written* holds the strings actually written, one per PDF field.
+    """
+    odd = ''.join(dict.fromkeys(
+        c for value in written for c in undrawable_chars(value)))
+    if not odd:
+        return []
+    return [f'{field_name}: the value is stored correctly, but some letters '
+            f'({odd}) may print as "?"; check this PDF before sending it']
 
 
 def _guess_data_type(field_name: str) -> str:
@@ -160,8 +215,10 @@ def build_output_name(ctx, row, idx, critical):
     blank_critical = []   # identifiers this row has no value for
     for cf in critical:
         col_key = (cf.excel_column or '').lower()
-        val = str(row_dict.get(col_key, '')).strip() if col_key else ''
-        if val and val.lower() != 'nan':
+        raw = row_dict.get(col_key) if col_key else None
+        # Real blankness, not the text "nan": Nan is a given name.
+        if not is_blank(raw):
+            val = str(raw).strip()
             if len(name_parts) < 3:
                 name_parts.append(_safe(val))
         else:
@@ -259,7 +316,7 @@ def _generate_single_pdf(self, ctx, row_data, output_path):
                 continue
 
             if ftype in ('CheckBox', 'RadioButton'):
-                if str(raw_val).strip().lower() in ('', 'nan'):
+                if is_blank_choice(raw_val, field.on_states):
                     continue  # blank cell: leave the field at its existing state
                 name_val = normalize_button_value(raw_val, field.on_states)
                 if name_val is None:
@@ -271,7 +328,7 @@ def _generate_single_pdf(self, ctx, row_data, output_path):
                 continue
 
             if ftype in ('ComboBox', 'ListBox'):
-                if str(raw_val).strip().lower() in ('', 'nan'):
+                if is_blank_choice(raw_val, field.options):
                     continue  # blank cell: leave the field empty
                 value, matched = normalize_choice_value(raw_val, field.options)
                 if not value:
@@ -281,6 +338,7 @@ def _generate_single_pdf(self, ctx, row_data, output_path):
                         f"{field.field_name}: '{value}' is not one of the "
                         f"allowed options: {', '.join(field.options)}")
                 field_values[field.field_name] = value
+                warnings_out.extend(_draw_warning(field.field_name, [value]))
                 continue
 
             # Text / combed text
@@ -298,7 +356,9 @@ def _generate_single_pdf(self, ctx, row_data, output_path):
                         f"{field.field_name}: '{value}' is too long "
                         f"({check['original_length']} characters, room for "
                         f"{capacity}) — saved as '{check['truncated_text']}'")
-            field_values.update(combed_filler.fill_field(field, value))
+            filled = combed_filler.fill_field(field, value)
+            field_values.update(filled)
+            warnings_out.extend(_draw_warning(field.field_name, filled.values()))
 
     else:
         row_dict_lower = {str(col).lower(): val for col, val in row_data.items()}
@@ -308,6 +368,7 @@ def _generate_single_pdf(self, ctx, row_data, output_path):
                 inferred_type = _guess_data_type(pdf_field)
                 val = self.format_value_tab3(row_dict_lower[pdf_field_lower], data_type=inferred_type)
                 field_values[pdf_field] = val
+                warnings_out.extend(_draw_warning(pdf_field, [val]))
 
     if not field_values and not button_values:
         warnings_out.append(
@@ -372,6 +433,17 @@ def format_value_tab3(val, data_type: str = "text"):
     # Handle datetime objects (Australian format) regardless of data_type
     if isinstance(val, (datetime, pd.Timestamp)):
         return val.strftime('%d/%m/%Y')
+
+    # A real Excel date cell arrives as "2008-04-21 00:00:00" whatever the
+    # field's type, so print it as a date in text and number fields too.
+    # Only that exact shape: a serial number is never converted outside a
+    # date field (the VCAA form's split day / month / year boxes hold 21, 4
+    # and 2008), and a time of day other than midnight was typed on purpose.
+    if isinstance(val, str) and _DATE_CELL.fullmatch(val.strip()):
+        try:
+            return datetime.strptime(val.strip(), '%Y-%m-%d %H:%M:%S').strftime('%d/%m/%Y')
+        except ValueError:
+            pass   # e.g. month 13: not a date, print it as typed
 
     # Date type: handle pandas-stringified datetimes e.g. "2024-05-01 00:00:00"
     # (occurs when dtype=str is used on read_excel — Timestamps become strings)
