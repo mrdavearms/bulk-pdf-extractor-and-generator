@@ -1,0 +1,45 @@
+{
+  "template_name": "Sample Exam Form 2026",
+  "pdf_filename": "Sample Exam Form.pdf",
+  "pdf_path": "C:/Users/teacher/Forms/Sample Exam Form.pdf",
+  "created_date": "2026-12-25T17:59:32.471246",
+  "last_used": "2026-12-25T17:59:32.471263",
+  "total_fields": 7,
+  "field_types": {
+    "text": 4,
+    "checkbox": 1,
+    "combobox": 1,
+    "text_combed": 1
+  },
+  "mapping_file": "Sample Exam Form 2026_mapping.xlsx",
+  "use_auto_matching": true,
+  "critical_fields": [
+    "Surname",
+    "Student_ID"
+  ],
+  "field_data_types": {
+    "Surname": "text",
+    "Student_ID": "text",
+    "Date_of_Birth": "date",
+    "Year_Level": "number",
+    "Approved": "text",
+    "State": "text",
+    "Code": "text"
+  },
+  "field_type_overrides": {
+    "Code": {
+      "field_type": "Text-Combed",
+      "length": 6
+    }
+  },
+  "field_excel_columns": {
+    "Surname": "Family Name",
+    "Student_ID": "Student ID",
+    "Date_of_Birth": "Date of Birth",
+    "Year_Level": "Year Level",
+    "Approved": "Approved",
+    "State": "State"
+  },
+  "notes": "",
+  "version": "2.0"
+}
