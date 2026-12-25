@@ -329,12 +329,3 @@ class PreviewRenderer:
         """Cancel all pending work. Call before closing the preview generator."""
         self._shutdown = True
         self._cancel_timers()
-
-    def update_generator(self, preview_generator: VisualPreviewGenerator):
-        """Update the underlying preview generator (e.g. after loading a new PDF)."""
-        self.shutdown()
-        self._gen = preview_generator
-        self._shutdown = False
-        self._request_id = 0
-        self.current_raw_image = None
-        self._current_photo = None
