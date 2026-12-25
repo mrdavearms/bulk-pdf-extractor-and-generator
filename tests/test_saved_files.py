@@ -480,7 +480,7 @@ class TestAppSaveTemplateGuards:
         assert not boxes.mock_calls
         assert app._notices['analyse'] == (
             'warning', 'There is nothing to save yet. Choose a PDF form and press '
-                       'Analyze Fields first.')
+                       'Analyse Fields first.')
 
         app.analyzed_fields = [PDFField(
             field_name='Surname', field_type='Text', page=1, length=None,
@@ -489,6 +489,6 @@ class TestAppSaveTemplateGuards:
             app.save_template_config()
         assert not boxes.mock_calls
         assert app._notices['analyse'] == (
-            'warning', 'This template has no name. Press Analyze Fields again and '
+            'warning', 'This template has no name. Press Analyse Fields again and '
                        'give it one, then save.')
         assert os.listdir(app.settings.templates_directory) == []

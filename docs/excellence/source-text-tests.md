@@ -193,3 +193,28 @@ tests of the same rule):
 | `test_s2_inline_messages.py::TestDialogs::test_each_dialog_has_a_line_for_the_message` (3 cases) | Each dialog builds an error-coloured line for its own messages. | `dialogs.py`: the three dialogs' `__init__` |
 | `test_s7_background_load.py::TestTheLoadButton::test_it_is_wired_to_the_background_read` | The Load button calls `load_pressed_tab3`, the path that reads on a worker thread. Behaviour tests beside it press that method. | `pdf_generator.py: setup_tab3_generate` |
 | `test_s7_background_load.py::TestTheLoadButton::test_the_worker_touches_no_window_and_no_pymupdf` | The worker that reads the spreadsheet uses `data_loading.load_table` and `_post_to_ui` only: no Tk, no PyMuPDF. A behaviour test beside it checks the read runs off the main thread and the checks run on it. | `pdf_generator.py: _read_spreadsheet_tab3` |
+
+## Stage 3, steps S3, S5 and S6
+
+These steps rebuilt the Home tab, the Map tab's top, the Generate tab's
+wording and the four dialogs. Every source-text test in the table above still
+passes unchanged and still reads the real code: none was retargeted, replaced,
+deleted or skipped. Three are worth naming because the code they read was
+rewritten around them.
+
+| Test | What it reads | Why it still means what it says |
+| --- | --- | --- |
+| `test_performance.py::TestFieldTypeAuditDialogFixes::test_no_per_widget_bind_scroll` | `'<Enter>'` and `'<Leave>'` in `FieldTypeAuditDialog.__init__` | The wheel is still switched on and off by the pointer entering and leaving the list's canvas, and is still one binding, now on the dialog so it also works over the rows. |
+| `test_performance.py::TestFieldTypeAuditDialogFixes::test_configure_is_debounced` | `'_config_pending'` in the same method | The list keeps its own canvas and the same debounced `<Configure>` handler. |
+| `test_s2_inline_messages.py::TestTheStrips::test_a_question_puts_the_keyboard_on_its_button` | `'self.buttons[focus].focus_set()'` in `StatusStrip.show` | The line is unchanged; the same button is also remembered as the one Escape presses. |
+
+The only edits to existing tests were eight expected strings ("Analyze" to
+"Analyse", and the tab's new name), listed in `s3-changed-tests.md`.
+
+New source-text tests are in `tests/test_s3_home.py`,
+`tests/test_s5_keyboard.py` and `tests/test_s6_one_look.py`. They read the
+functions through `inspect.getsource` on the app's own classes, so they follow
+the code if it moves. `test_s6_one_look.py` also parses the four screen
+modules (`pdf_generator.py`, `dialogs.py`, `widgets.py`,
+`markdown_renderer.py`) to refuse a hex colour, a text size off the type
+scale or a gap off the spacing scale.

@@ -42,6 +42,11 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
      must ask in the strip ("1 row has a problem that will change what is
      printed. Generate anyway?"). "Go back" writes nothing; "Generate anyway"
      writes all four PDFs.
+ 12. Seventh pass, a first run: an empty data folder. The window opens on the
+     Home tab with the school card inline and no window in front of it. "Not
+     now" puts the card away for good; "Try it with a sample form" makes the
+     sample form and its five invented students and loads them; step 3 opens
+     the Generate tab; Generate writes five PDFs, each checked field by field.
 
 Exit 0 = passed, 1 = a check failed. Prints one line per check.
 It cannot see how the window looks, the packaged .app/.exe, Windows, or radio
@@ -167,7 +172,8 @@ def build_workbook(path, students=STUDENTS):
     wb.save(path)
 
 
-PASSES = ('analyse', 'no-analyse', 'cancel', 'refused', 'damaged-settings', 'too-long')
+PASSES = ('analyse', 'no-analyse', 'cancel', 'refused', 'damaged-settings', 'too-long',
+          'first-run')
 # Passes that tick "Also make one combined PDF for printing".
 COMBINED_TICKED = ('analyse', 'cancel')
 COMBINED_NAME = 'Fixture Form - all for printing.pdf'
@@ -715,8 +721,229 @@ class Run:
         return sum(1 for ok, _ in self.results if not ok)
 
 
+class FirstRun:
+    """A teacher's first minute: empty data folder, "Not now", the sample, Generate.
+
+    Everything is pressed through the Home tab's own buttons. The students are
+    the app's own invented sample (sample_files.py).
+    """
+
+    def __init__(self, scratch):
+        self.scratch = Path(scratch)
+        self.data_dir = self.scratch / 'appdata'
+        self.results = []
+        self.dialogs = []
+        self.tk_errors = []
+        self.completed = None
+        self.seen = {}
+
+    def check(self, ok, message):
+        self.results.append((bool(ok), message))
+
+    def drive(self):
+        import pdf_generator as pg
+        import sample_files
+
+        self.data_dir.mkdir()
+        self.students = [dict(zip(sample_files._HEADINGS, row)) for row in sample_files._STUDENTS]
+
+        def record_box(kind):
+            def _box(*args, **kwargs):
+                self.dialogs.append(f"messagebox.{kind}: {args[:2]}")
+                return False if kind.startswith('ask') else None
+            return _box
+
+        def any_window(_self, window=None):
+            target = window if window is not None else _self
+            self.dialogs.append(f"unexpected dialog: {type(target).__name__}")
+            target.destroy()
+
+        root = tk.Tk()
+        root.withdraw()
+        root.report_callback_exception = (
+            lambda *exc: self.tk_errors.append(''.join(traceback.format_exception(*exc))))
+        patches = [mock.patch.object(pg, '_resolve_data_dir', return_value=str(self.data_dir)),
+                   mock.patch.object(pg.BulkPDFGenerator, '_maybe_auto_check_update',
+                                     lambda self: None),
+                   mock.patch.object(tk.Misc, 'wait_window', any_window)]
+        patches += [mock.patch.object(pg.messagebox, kind, record_box(kind)) for kind in
+                    ('showerror', 'showwarning', 'showinfo', 'askyesno',
+                     'askokcancel', 'askyesnocancel')]
+        for p in patches:
+            p.start()
+        app = None
+        seen = self.seen
+        try:
+            pg.resolve_font_family()
+            pg.apply_dark_theme(root)
+            app = pg.BulkPDFGenerator(root)
+            original_complete = app.generation_complete_tab3
+
+            def complete(*args, **kwargs):
+                original_complete(*args, **kwargs)
+                self.completed = (args, kwargs)
+            app.generation_complete_tab3 = complete
+
+            def settings_on_disk():
+                import json
+                try:
+                    return json.loads((self.data_dir / 'settings.json').read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    return {}
+
+            def step_first_look():
+                seen['tab'] = app.notebook.index(app.notebook.select())
+                seen['card'] = app.home_school_card is not None
+                seen['step3'] = str(app.home_steps['go']['button'].cget('state'))
+                seen['why'] = ' '.join(app.home_steps['go'][part].cget('text')
+                                       for part in ('state', 'help'))
+                seen['dialogs_at_start'] = list(self.dialogs)
+                app.home_school_later_btn.invoke()          # "Not now"
+                seen['card_after'] = app.home_school_card is not None
+                seen['settings_after_not_now'] = settings_on_disk()
+                root.after(100, step_sample)
+
+            def step_sample():
+                app.home_sample_btn.invoke()                # "Try it with a sample form"
+                seen['pdf'] = app.pdf_template_path.get()
+                seen['xlsx'] = app.excel_file_path.get()
+                seen['rows'] = None if app.df is None else len(app.df)
+                seen['note'] = app._home_note
+                seen['step3_after'] = str(app.home_steps['go']['button'].cget('state'))
+                root.after(300, step_continue)
+
+            def step_continue():
+                app.home_steps['go']['button'].invoke()     # "Check and create the PDFs"
+                seen['tab_after'] = app.notebook.index(app.notebook.select())
+                seen['count_line'] = app.check_count_strip_tab3.text
+                seen['strip'] = app._strip_state
+                seen['generate'] = str(app.generate_btn_tab3.cget('state'))
+                app.generate_btn_tab3.invoke()
+                root.after(100, wait_for_finish, 0)
+
+            def wait_for_finish(elapsed):
+                if self.completed is not None:
+                    root.after(200, root.quit)
+                elif elapsed > TIMEOUT_MS:
+                    self.check(False, f"generation did not finish in {TIMEOUT_MS // 1000}s")
+                    root.quit()
+                else:
+                    root.after(100, wait_for_finish, elapsed + 100)
+
+            root.after(300, step_first_look)
+            root.after(TIMEOUT_MS + 5000, root.quit)
+            root.mainloop()
+            seen['summary'] = app.results_summary_tab3.cget('text')
+            seen['detail'] = app.results_detail_tab3.get('1.0', 'end')
+            seen['settings_at_end'] = settings_on_disk()
+        finally:
+            for p in patches:
+                p.stop()
+            try:
+                app._close_preview_generator()
+            except Exception:
+                pass
+            root.destroy()
+            import logging
+            logger = logging.getLogger('bulk_pdf_generator')
+            for handler in list(logger.handlers):
+                if str(self.data_dir) in getattr(handler, 'baseFilename', ''):
+                    logger.removeHandler(handler)
+                    handler.close()
+
+    def inspect(self):
+        seen, n = self.seen, len(self.students)
+        sample_dir = self.data_dir / 'Sample'
+        self.check(seen.get('tab') == 0, f"the window opened on the Home tab (tab {seen.get('tab')})")
+        self.check(seen.get('card') is True and not seen.get('dialogs_at_start'),
+                   "first run: the school card is on the Home tab, and no window opened")
+        self.check(seen.get('step3') == 'disabled' and 'Choose your PDF form' in seen.get('why', ''),
+                   f"step 3 is off and says why ({seen.get('why')!r})")
+        after = seen.get('settings_after_not_now', {})
+        self.check(seen.get('card_after') is False and after.get('school_prompt_shown') is True
+                   and after.get('school_name') == '',
+                   '"Not now" put the card away and saved that it was shown, with no school')
+        self.check(Path(seen.get('pdf', '')).parent == sample_dir
+                   and Path(seen.get('xlsx', '')).parent == sample_dir
+                   and os.path.isfile(seen.get('pdf', '')) and os.path.isfile(seen.get('xlsx', '')),
+                   "the sample form and workbook were made in the data folder's Sample folder")
+        kind, note = seen.get('note', ('', ''))
+        self.check(seen.get('rows') == n and kind == 'info' and 'invented' in note,
+                   f"the sample loaded {seen.get('rows')} rows and Home says they are invented "
+                   f"({note!r})")
+        self.check(seen.get('step3_after') == 'normal', "step 3 is on once both files are chosen")
+        self.check(seen.get('tab_after') == 3 and seen.get('generate') == 'normal',
+                   "step 3 opened the Generate tab with Generate ready")
+        self.check(seen.get('count_line') == f"{n} rows ready.",
+                   f"the check before generating said {seen.get('count_line')!r}")
+        self.check(self.completed is not None, "generation finished")
+        self.check(seen.get('summary') == f"{n} PDFs created.",
+                   f"inline summary: {seen.get('summary')!r}")
+        self.check('Saved in the folder Completed Applications.' in seen.get('detail', '')
+                   and str(self.scratch) not in seen.get('detail', ''),
+                   "the results panel names the output folder without its full path")
+        end = seen.get('settings_at_end', {})
+        self.check(end.get('last_pdf_path') == seen.get('pdf')
+                   and end.get('last_data_path') == seen.get('xlsx'),
+                   "the form and spreadsheet are remembered for next time (paths only)")
+
+        out = sample_dir / 'Completed Applications'
+        pdfs = sorted(out.glob('*.pdf')) if out.is_dir() else []
+        self.check(len(pdfs) == n, f"exactly {n} PDF files in the output folder (found {len(pdfs)})")
+        filled = []
+        for path in pdfs:
+            reader = PdfReader(str(path))
+            filled.append({k: v.get('/V') for k, v in (reader.get_fields() or {}).items()})
+            reader.close()
+        for student in self.students:
+            mine = [v for v in filled if str(v.get('Student_ID')) == student['Student ID']]
+            if len(mine) != 1:
+                self.check(False, f"one PDF for sample student {student['Student ID']} "
+                                  f"(found {len(mine)})")
+                continue
+            values = mine[0]
+            expect = {'First_Name': student['First Name'], 'Last_Name': student['Last Name'],
+                      'Date_of_Birth': student['Date of Birth'],
+                      'Year_Level': student['Year Level']}
+            bad = {k: (str(values.get(k)), v) for k, v in expect.items()
+                   if str(values.get(k)) != v}
+            box = str(values.get('Needs_Extra_Time'))
+            ticked = student['Needs Extra Time'] == 'Yes'
+            if (box not in ('None', '/Off', 'Off')) != ticked:
+                bad['Needs_Extra_Time'] = (box, 'ticked' if ticked else 'not ticked')
+            self.check(not bad, f"sample student {student['Student ID']}: all 6 fields correct"
+                       + (f" (wrong: {bad})" if bad else ''))
+
+        log = self.data_dir / 'app.log'
+        text = log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
+        self.check('BulkPDFGenerator started' in text, "app.log is this run's log")
+        private = [s['First Name'] for s in self.students] + [s['Student ID'] for s in self.students]
+        leaked = [v for v in private if v in text]
+        self.check(not leaked and str(self.scratch) not in text and 'Sample students' not in text,
+                   f"no sample student, folder or file name in app.log (found: {leaked or 'none'})")
+
+    def report(self):
+        self.check(not self.dialogs, f"no message boxes or stray dialogs ({self.dialogs or 'none'})")
+        self.check(not self.tk_errors, "no Tk callback errors"
+                   + (f":\n{chr(10).join(self.tk_errors)}" if self.tk_errors else ''))
+        print(f"verify_e2e [First run: Not now, the sample, Generate]: "
+              f"{len(getattr(self, 'students', []))} invented sample students, "
+              f"scratch folder {self.scratch}")
+        for ok, message in self.results:
+            print(f"  {'PASS' if ok else 'FAIL'}  {message}")
+        return sum(1 for ok, _ in self.results if not ok)
+
+
 def run_pass(mode, folder):
     """One pass in this process. Returns the number of failed checks."""
+    if mode == 'first-run':
+        run = FirstRun(folder)
+        try:
+            run.drive()
+            run.inspect()
+        except Exception:
+            run.check(False, "script crashed:\n" + traceback.format_exc())
+        return run.report()
     run = Run(folder, mode)
     try:
         run.drive()

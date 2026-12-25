@@ -1,115 +1,69 @@
-# Getting Started
+# How it works
 
-Welcome to the **Bulk PDF Generator**. This guide is the recommended starting point before using the application.
+**Bulk PDF Generator** takes one PDF form and one spreadsheet, and makes a filled-in copy of the form for every row of the spreadsheet. Nothing leaves your computer.
 
-This tool generates pre-filled PDFs from student data in an Excel spreadsheet. Before you can use it effectively, your PDF template needs to have **properly named form fields**.
+## The quick way: the Home tab
 
-The steps below walk you through reviewing and preparing your PDF template in **Adobe Acrobat Pro**.
+* **Step 1: Choose your PDF form.** It must be a PDF with boxes you can type into (a fillable form), not a scan or a photo of a form.
+* **Step 2: Choose your spreadsheet.** An Excel or CSV file with one row for each student and a heading on each column.
+* **Step 3: Check and create the PDFs.** This opens the **Generate PDFs** tab and loads your spreadsheet. Every row is checked and listed. Nothing is made until you press **Generate PDFs**.
 
-## Step 1: Install Adobe Acrobat Pro
+Not sure yet? Press **Try it with a sample form** on the Home tab. It makes a practice form and five invented students, so you can see every step without using real data.
 
-Adobe Acrobat Pro is provided to all **Department of Education and Training** staff at no cost. To install it:
+## What the app checks before it makes anything
 
-* Open **Adobe Creative Cloud** on your computer. If you don't have it, download it from [Adobe Creative Cloud](https://creativecloud.adobe.com/apps/download/creative-cloud).
-* Sign in with your **department credentials** (your DET email and password).
-* Find **Adobe Acrobat Pro** in the list of available apps.
-* Click **Install** and wait for it to finish.
+When the spreadsheet loads, the Generate PDFs tab tells you how many rows are ready, how many have a problem that would change what is printed (for example a student number too long for its boxes), and how many have something to check (for example a date it cannot read). Rows with a problem are marked in the list, and the Validation box says what to fix.
 
-You need **Acrobat Pro** specifically, not the free Acrobat Reader. Only Pro allows you to edit form fields.
+* Click a row in the list to include it or leave it out. That is how you choose who gets a PDF.
+* If some rows have problems, the app asks before it goes on. **Go back** is always the safe choice.
+* **Cancel** stops a run. The PDFs already made are kept.
 
-## Step 2: View Existing Form Fields
+## Where the PDFs go
 
-Before making changes, have a look at what fields are already in your PDF template.
+The PDFs are saved in a folder called **Completed Applications** beside your spreadsheet, unless you choose a different **Output folder**. When the run ends, press **Open Output Folder** to see them. A run summary workbook is saved with them, and you can tick **Also make one combined PDF for printing** before you start.
+
+## How columns are matched to the form
+
+The app matches each column heading in your spreadsheet to a field on the form with the same name. Capital letters do not matter, so a column called "surname" matches a field called "Surname".
+
+* The **Map Fields** tab shows every field and the column it is matched to. Change any of them there.
+* A field with no column is left blank on the PDF.
+* The easiest way to get the headings right is the **Analyse Form** tab: choose the form, press **Analyse Fields**, then press **Export Mapping File**. You get a workbook with a **Data Entry** sheet that already has the right headings, and a **Field Mapping** sheet that says what each column accepts (tick boxes, dropdown choices, dates).
+
+## The tabs
+
+* **Home**: the three steps, the sample, and this page.
+* **1 Analyse Form**: shows every field the app found on the form, with a picture of the page. To change how a field is filled, double-click its "Filled as" cell, or select the row and press Return. **Save Template** keeps your choices for next time.
+* **2 Map Fields**: match fields to columns by hand.
+* **3 Generate PDFs**: load the spreadsheet, check the rows, and create the PDFs.
+* **About**: the version, updates, and who to contact.
+
+## Using the keyboard
+
+* **Tab** and **Shift+Tab** move between buttons and boxes. **Return** or **Space** presses the button that has the dark outline.
+* In the list of rows, the **arrow keys** move, **Space** includes a row or leaves it out, and **Ctrl+A** (**Cmd+A** on a Mac) includes them all.
+* **Ctrl+O** chooses the PDF form, **Ctrl+L** loads the spreadsheet, and **Ctrl+G** or **Ctrl+Return** creates the PDFs. On a Mac, use **Cmd** in place of Ctrl.
+* **Escape** closes a window, or answers a question with its safe choice.
+
+## If your form's fields have unhelpful names
+
+Some forms have fields called "Text1" or "field_42". The app can still fill them, but you will have to match each one by hand on the Map Fields tab. If you would like to rename them, or your PDF has no fillable fields at all, you can fix the form in **Adobe Acrobat Pro** (the free Acrobat Reader cannot edit fields). Department of Education staff can install Acrobat Pro from [Adobe Creative Cloud](https://creativecloud.adobe.com/apps/download/creative-cloud) by signing in with their department email and password.
+
+### See and edit the fields
 
 * Open the PDF in **Adobe Acrobat Pro**.
-* Move your mouse over the page and click into any light-coloured boxes or checkboxes. These are the form fields.
-* Type in text fields, tick checkboxes, or choose items from dropdowns to see how they behave.
+* Go to **All Tools** (or **Tools**) and choose **Prepare Form**, then **Start**. Every field now shows with a coloured outline.
+* **Double-click** a field to open its Properties. On the **General** tab, give it a clear name such as **Surname**, **First name** or **Student ID**.
+* To add a field, choose its kind from the toolbar (text field, checkbox, dropdown) and click where it should go.
+* Press **Preview** to try the form, then save the PDF.
 
-## Step 3: Switch to Form Editing Mode
+### Things that catch people out
 
-To see all fields at a glance and make changes:
+* **Cannot change a field?** Make sure you chose **Prepare Form**, not **Edit PDF**. Edit PDF changes the page, not the fields.
+* **A field cannot be typed into?** It may be set to **Read-only** in its Properties.
+* **Boxes for single letters or digits** (a student number, one character per box) are found by the app automatically when the boxes are named in order, such as **StudentNumber[0]**, **StudentNumber[1]** and so on.
 
-* Open the PDF in **Adobe Acrobat Pro**.
-* Go to the **All Tools** or **Tools** tab at the top.
-* Click **Prepare Form** (under Forms & Signatures).
-* Click **Start**. The document will switch into form editing mode and all fields will show with coloured outlines.
+### More help from Adobe
 
-## Step 4: Edit Existing Form Fields
-
-Once you are in **Prepare Form** mode:
-
-* Click once on a field to select it.
-* To change its size or position, drag the handles around the field or drag the field itself.
-* To change its settings (name, required/optional, read-only, format, etc.):
-    * **Double-click** the field, or
-    * **Right-click** the field and choose **Properties**.
-* In the Properties window, use the tabs:
-    * **General** - field name, tooltip, required, read-only.
-    * **Appearance** - border, fill, text style.
-    * **Options / Format / Validate / Calculate** - extra behaviour, depending on field type.
-* Click **Close** in the Properties window when you are finished.
-
-### Naming Fields
-
-**Field names matter.** The generator matches PDF field names to your Excel column headers. Give your fields clear, descriptive names like:
-
-* **Surname** (not "Text1" or "field_42")
-* **First name**
-* **Student ID** (or any identifier field)
-* **School name**
-
-The matching is case-insensitive, so "Surname" will match an Excel column called "surname" or "SURNAME".
-
-## Step 5: Add New Form Fields
-
-Still in **Prepare Form** mode:
-
-* Look at the toolbar at the top of the page.
-* Choose the type of field you want (Text field, Checkbox, Radio button, Dropdown, etc.).
-* Click on the page where you want the field to appear.
-* Adjust size and position if needed, then open **Properties** to configure it (see Step 4 above).
-
-## Step 6: Preview the Form
-
-* While still in **Prepare Form** mode, click **Preview** in the top toolbar.
-* Test typing in fields, ticking boxes, and making sure everything behaves correctly.
-* Click **Edit** (or exit Preview) to go back to editing.
-
-## Common Gotchas
-
-* **Can't change field settings?** Make sure you have **Prepare Form** selected, not **Edit PDF**. Edit PDF changes page content, not form fields.
-* **Field can't be typed into?** It may be set to **Read-only** in its Properties.
-* **Fields seem to disappear?** They might be set to **hidden** or **visible but doesn't print** in the field's visibility settings.
-* **Combed fields** (individual character boxes like student numbers) are detected automatically by this app. Just make sure each character box has a name like **StudentNumber[0]**, **StudentNumber[1]**, etc.
-
-## Helpful Resources
-
-### Official Adobe Guides
-
-* [Work with Form Fields - Quick Tutorial](https://experienceleague.adobe.com/en/docs/document-cloud-learn/acrobat-learning/advanced-tasks/workforms) - Step-by-step guide showing Prepare Form, editing fields, and previewing.
-* [PDF Form Field Properties](https://helpx.adobe.com/nz/acrobat/using/pdf-form-field-properties.html) - Explains what each field property does.
-
-### Video Tutorials
-
-* [Adobe Acrobat Pro: How to Prepare Forms](https://www.youtube.com/watch?v=ZmtSeoF_t4c) - Short walkthrough of adding and editing form fields in Acrobat Pro.
-
-## Next Steps
-
-Once your PDF template has properly named fields:
-
-* Go to the **Analyze Template** tab to scan your PDF and see what fields were detected.
-* Or go straight to the **Generate PDFs** tab if you already have a template configuration saved.
-
-## Using the app
-
-1. **Analyse Template** (Tab 1) — choose your PDF and click Analyze. The app finds
-   the form fields and asks you to confirm each field's type.
-2. **Export the spreadsheet** — click "Export Mapping File". You get a workbook with
-   a **Data Entry** sheet to type into, and a **Field Mapping** sheet that tells you
-   what each column accepts (tick boxes, dropdown options, dates).
-3. **Map Fields** (Tab 2) — check that each PDF field is matched to the right column.
-   Anything unmatched is flagged; unmatched fields come out blank.
-4. **Generate PDFs** (Tab 3) — load your filled spreadsheet, review the records
-   (rows missing required values are flagged), select who to generate, and click
-   Generate. The results panel then tells you what was created, what needs a check,
-   and where the files are.
+* [Work with form fields: a quick tutorial](https://experienceleague.adobe.com/en/docs/document-cloud-learn/acrobat-learning/advanced-tasks/workforms)
+* [What each form field property does](https://helpx.adobe.com/nz/acrobat/using/pdf-form-field-properties.html)

@@ -129,6 +129,10 @@ TEXT_PAIRS = (
     ('teal on hover', TEAL, HOVER_BG),
     ('teal on selected row', TEAL, SELECTED_TINT),
     ('info on info tint', INFO, INFO_TINT),
+    ('info on paper', INFO, PAPER),               # links
+    ('info on card', INFO, CARD),
+    ('error on info tint', ERROR, INFO_TINT),     # the first-run card's "what to fix" line
+    ('white on ink', CARD, INK),                  # tooltips
     ('white on teal', CARD, TEAL),
     ('white on teal hover', CARD, TEAL_HOVER),
     ('white on teal pressed', CARD, TEAL_PRESSED),
@@ -682,6 +686,9 @@ def apply_dark_theme(root: tk.Tk):
                         focuscolor=ring, focusthickness=FOCUS_RING_WIDTH, focussolid=True)
         style.map(name, foreground=[('disabled', C['text_disabled'])],
                   focuscolor=[('disabled', C['bg_disabled'])])
+    # A tick box that sits on the page, not on a white card.
+    style.configure('Page.TCheckbutton', background=C['bg_base'])
+    style.map('Page.TCheckbutton', background=[('active', C['bg_base'])])
     style.configure('Surface.TRadiobutton',
         background=C['bg_surface'],
     )
