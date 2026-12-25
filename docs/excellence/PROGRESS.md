@@ -147,3 +147,23 @@ Note: `.claude/settings.local.json` still holds the old, looser permission list.
   and the footer status bar is clipped; a clean load shows an amber strip when any field is unmapped;
   message boxes remain beside the strip (S2); "Skip" in the Tab 1 type dialog leaves guessed date
   types unapplied; "Analyze" spelling and "Excel Data File" label still to fix (S3/S6).
+
+## Stage 2.5 wiring of streams B and C DONE, merged 25 December 2026
+
+- Branch `worktree-agent-ac81fd23b6bbcdc25` (e5b313f) merged. `pytest tests/ -q`: 931 passed, 122
+  subtests passed. `verify_e2e: PASSED` (five passes: normal, no manual Analyse, Cancel, refused
+  files, damaged settings; each pass searches app.log for the invented names and values). Smoke run
+  from source in a new folder: exit 0; its app.log held one line, the start-up line.
+- Live for a teacher now: "None"/"N/A" kept as text; Excel date cells; "Nan" as a name; plain loading
+  messages in the strip; damaged or locked settings file handled; crash logging with type names only;
+  update-check off switch honoured; row numbers everywhere equal Excel's row number.
+- The coordinator read every `logger.` call in `pdf_generator.py`: each passes a fixed phrase plus a
+  type name, a status word, a row number or a count.
+- Test lines changed (numbers only, commit dee8a89, revertable alone): `tests/test_output_naming.py`
+  lines 149, 151, 157-158, 167, 357-358. Two source-text tests replaced by behaviour tests after each
+  failed against a broken copy (`docs/excellence/source-text-tests.md`); the independent reviewer in
+  Stage 4 must confirm them (decision 8).
+- OPEN: a refused spreadsheet still shows one message box as well as the strip, because a Stage 1 test
+  pins that box. S2 removes it. `models.py` line 272 logs the text of a TypeError from a hand-edited
+  template (key names); flagged for the security review. `.claude/skills/verify/SKILL.md` still says
+  19 checks.

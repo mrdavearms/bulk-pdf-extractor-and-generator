@@ -35,3 +35,7 @@ are in `PLAN.md`. Each entry: date, choice, why, how to undo.
   This only affects the fallback file name used when a row has no name or ID. Undo: revert that commit.
 - 25 Dec 2026. A spreadsheet with headings and no rows is now refused with a plain message (it used to
   load an empty table). A CSV whose rows end in a stray comma no longer shifts every value one column.
+- 25 Dec 2026. S2 (message boxes to inline messages) changes behaviour that Stage 1 tests pin on
+  purpose. The S2 builder may change an assertion that a message box was shown into an assertion that
+  the same message appears inline, and nothing else; each changed test is listed for the Stage 4
+  reviewer. Why: the plan replaces these boxes because they can freeze the app on macOS.
