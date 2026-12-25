@@ -321,6 +321,12 @@ class FirstRunWindow(unittest.TestCase):
         self.data_dir = tempfile.TemporaryDirectory()
 
     def tearDown(self):
+        # The app closes the form it has open when its window is closed. The
+        # test destroys the window directly, so it does that step itself:
+        # Windows will not delete a folder that holds an open file.
+        app = getattr(self, 'app', None)
+        if app is not None:
+            app._close_preview_generator()
         try:
             self.root.destroy()
         except tk.TclError:
@@ -343,7 +349,7 @@ class FirstRunWindow(unittest.TestCase):
              mock.patch.object(tk.Misc, 'wait_window', no_modal):
             pg.resolve_font_family()
             pg.apply_dark_theme(self.root)
-            app = pg.BulkPDFGenerator(self.root)
+            app = self.app = pg.BulkPDFGenerator(self.root)
             self.root.geometry('1000x648')
             self.root.update()
 

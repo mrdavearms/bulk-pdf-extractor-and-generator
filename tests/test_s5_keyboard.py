@@ -403,6 +403,12 @@ class KeyboardWalk(unittest.TestCase):
         self.data_dir = tempfile.TemporaryDirectory()
 
     def tearDown(self):
+        # The app closes the form it has open when its window is closed. The
+        # test destroys the window directly, so it does that step itself:
+        # Windows will not delete a folder that holds an open file.
+        app = getattr(self, 'app', None)
+        if app is not None:
+            app._close_preview_generator()
         try:
             self.root.destroy()
         except tk.TclError:
@@ -531,9 +537,12 @@ class KeyboardWalk(unittest.TestCase):
 
         # Back to Home and into the help: Escape comes back again.
         app.notebook.select(app.tab0_frame)
-        app.home_help_link.focus_set()
+        # focus_force: the tab that held the keyboard has just been hidden, and
+        # on macOS with Tk 8.6 a window that is not in front then drops keys.
+        app.home_help_link.focus_force()
         self.root.update()
         self.press('<Return>')
+        self.assertIsNotNone(app.help_view, f"Return went to {self.focused()}")
         self.assertTrue(app.help_view.winfo_ismapped())
         self.press('<Escape>')
         self.assertFalse(app.help_view.winfo_ismapped())
