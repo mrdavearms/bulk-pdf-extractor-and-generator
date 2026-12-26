@@ -537,51 +537,15 @@ class KeyboardWalk(unittest.TestCase):
 
         # Back to Home and into the help: Escape comes back again.
         app.notebook.select(app.tab0_frame)
-        self.root.update()      # the Home tab is on screen before a key is aimed at it
-        # focus_force: the tab that held the keyboard has just been hidden, and
-        # on macOS with Tk 8.6 a window that is not in front then drops keys.
         app.home_help_link.focus_force()
-        self.root.update()
-        if self.root.tk.call('focus') == '':
-            # Tk says no window of this app has the keyboard: the test window is
-            # not the front window (GitHub's Mac with Tk 8.6, after a tab was
-            # hidden). Tk then drops every key, so the link is pressed directly.
-            print("help link: no keyboard focus in this app, pressed directly",
-                  file=sys.stderr)
-            app.home_help_link.invoke()
-            self.assertTrue(app.help_view.winfo_ismapped())
-            app.show_home()
-            self.assertTrue(app.home_view.winfo_ismapped())
-            return
-        # Diagnosis for macOS with Tk 8.6: every key, focus and window event any
-        # widget receives, in order, around one key press at a time.
-        log = []
-
-        def spy(widget):
-            widget.bindtags(('KeySpy',) + widget.bindtags())
-            for child in widget.winfo_children():
-                spy(child)
-        spy(self.root)
-        for name in ('Key', 'FocusIn', 'FocusOut', 'Activate', 'Deactivate', 'Map', 'Unmap'):
-            self.root.bind_class('KeySpy', f'<{name}>', lambda e, n=name: log.append(
-                (n, str(e.keysym) if n == 'Key' else '', str(e.widget)[-28:])))
-        for sequence in ('<Return>', '<Return>', '<KP_Enter>', '<space>'):
-            if app.help_view is not None:
-                break
-            log.append(('PRESS', sequence, str(self.root.tk.call('focus'))[-28:]))
-            self.press(sequence)
-            log.append(('AFTER', app.help_view is not None,
-                        str(self.root.tk.call('focus'))[-28:]))
-        if len([x for x in log if x[0] == 'PRESS']) > 1:
-            self.fail(f"Return did not open the help; probe {log}")
-        self.assertIsNotNone(
-            app.help_view,
-            f"Return went to {self.focused()}; errors {self.errors}; "
-            f"Tk focus {self.root.tk.call('focus')!r}; "
-            f"link viewable {app.home_help_link.winfo_viewable()}; "
-            f"bindtags {app.home_help_link.bindtags()}; "
-            f"binding {app.home_help_link.bind('<Return>')!r}; "
-            f"grab {self.root.grab_current()}; Tk {self.root.tk.call('info', 'patchlevel')}")
+        # On macOS with Tk 8.6 the tab appears a moment after select(), later
+        # than one update(). Until then Tk keeps the keyboard on the tab that was
+        # hidden and a key goes there, so wait for the focus itself, not for
+        # `focus -lastfor`, which names the link too early.
+        self.wait_until(lambda: str(self.root.tk.call('focus')) == str(app.home_help_link),
+                        seconds=10)
+        self.press('<Return>')
+        self.assertIsNotNone(app.help_view, f"Return did nothing; errors {self.errors}")
         self.assertTrue(app.help_view.winfo_ismapped())
         self.press('<Escape>')
         self.assertFalse(app.help_view.winfo_ismapped())
