@@ -315,3 +315,35 @@ Both are real and NOT fixed, in `scripts/hooks/block-release.sh`:
 Add failing cases to BLOCKED in tests/test_release_guard_hook.py first, then
 fix. The hook guards against slips only. The new check-tag job in release.yml
 is the stronger control once it is proven on GitHub.
+
+## Checks on GitHub, 26 December 2026 (later session, Opus 5.6)
+
+Found and fixed:
+- The one failing test was `tests/test_workflows.py`
+  (`test_only_the_release_job_can_write`). It listed three release jobs; 9b6925c
+  added `check-tag` on purpose. The test was out of date. It now expects
+  `check-tag`, checks it is read-only, and checks both builds wait for it.
+- Both hook gaps are closed in `scripts/hooks/block-release.sh`, with failing
+  cases first. Automated reviews of those commits found further cases; the
+  realistic ones are fixed too.
+- The macOS probe is removed.
+
+**BLOCKED: Return on the Home "How it works" link, macOS with Tk 8.6.**
+What the runs showed: after the batch, Home is the selected tab but its contents
+are never put on screen, so the keyboard stays on the Generate button of the
+hidden tab. A Return pressed then goes to that button. Once the page does appear,
+Return on the link opens the help (run 51901804701, second press). Waiting ten
+seconds, with `update()` or with the main loop, did not make it appear (runs
+51902116740 and 51902537146). Not known: whether this is only GitHub's Mac, or
+also a Mac in normal use. That one step is marked as an expected failure on macOS
+with Tk 8.6 only; the test prints a warning when it is not run.
+
+Dave to check by hand in a built Mac app: make the sample PDFs, open the Home tab
+(does the page appear at once?), Tab to "How it works", press Return (does the
+help open?).
+
+Still open in the hook (it guards against slips only):
+- A `gh api` call captured in `$( )`, with a second `$( )` nested in it before the
+  tag name or mutation, can pass. So can a branch name placed in another field.
+- `gh release -R owner/repo create` was not looked at.
+- `check-tag` in release.yml has never run on GitHub: only a real tag starts it.
