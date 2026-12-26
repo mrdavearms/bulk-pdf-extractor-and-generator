@@ -213,8 +213,11 @@ def clean_template_name(name) -> str:
     Not _safe(): that also drops brackets and dots, which templates saved by
     earlier versions have in their file names.
     """
-    cleaned = "".join(c for c in str(name) if c not in _NOT_IN_FILE_NAMES and c.isprintable())
-    cleaned = cleaned.lstrip(' .')[:120].rstrip(' .')
+    name = str(name)
+    dashed = name.replace('/', '-').replace('\\', '-')     # "2026/27" stays readable
+    cleaned = "".join(c for c in dashed if c not in _NOT_IN_FILE_NAMES and c.isprintable())
+    # A leading "-" left by a slash goes with the dots and spaces.
+    cleaned = cleaned.lstrip(' .-' if dashed != name else ' .')[:120].rstrip(' .')
     if not cleaned:
         return 'Template'
     if cleaned.split('.')[0].strip().upper() in _WINDOWS_DEVICES:

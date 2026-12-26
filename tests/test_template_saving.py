@@ -23,11 +23,11 @@ class TestCleanTemplateName:
 
     @pytest.mark.parametrize('typed, cleaned', [
         ('SEA Form 2026', 'SEA Form 2026'),
-        ('2026/27 SEA form', '202627 SEA form'),
+        ('2026/27 SEA form', '2026-27 SEA form'),
         ('../../x', 'x'),
         ('..\\..\\x', 'x'),
-        ('C:\\Temp\\x', 'CTempx'),
-        ('a\\b/c:d*e?f"g<h>i|j', 'abcdefghij'),
+        ('C:\\Temp\\x', 'C-Temp-x'),
+        ('a\\b/c:d*e?f"g<h>i|j', 'a-b-cdefghij'),
         ('line\nbreak\x00', 'linebreak'),
         ('...hidden', 'hidden'),
         ('Form. . ', 'Form'),
@@ -43,7 +43,7 @@ class TestCleanTemplateName:
         assert generation.clean_template_name(typed) == 'Template'
 
     @pytest.mark.parametrize('typed', ['CON', 'nul', 'Aux', 'PRN', 'COM1', 'lpt9',
-                                       'CON.old', 'NUL .x', 'C/ON'])
+                                       'CON.old', 'NUL .x', 'C:ON'])
     def test_windows_device_names_are_never_used(self, typed):
         cleaned = generation.clean_template_name(typed)
         assert cleaned.startswith('Template ')
@@ -130,7 +130,7 @@ def _columns(path):
 class TestSavingFromTheApp:
 
     @pytest.mark.parametrize('typed, filename', [
-        ('2026/27 SEA form', '202627 SEA form.json'), ('../../x', 'x.json')])
+        ('2026/27 SEA form', '2026-27 SEA form.json'), ('../../x', 'x.json')])
     def test_the_file_is_always_in_the_templates_folder(self, tmp_path, typed, filename):
         app = _app(tmp_path)
         assert _save(app, typed) == ('success', f'The template was saved as {filename}.')
