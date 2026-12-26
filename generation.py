@@ -5,6 +5,7 @@ BulkPDFGenerator is still reachable there under its old name, which is why
 some keep a ``self`` parameter: BulkPDFGenerator binds them as methods.
 """
 
+import math
 import os
 import re
 from datetime import datetime
@@ -462,11 +463,11 @@ def format_value_tab3(val, data_type: str = "text"):
                 excel_epoch = datetime(1899, 12, 30)
                 date_obj = excel_epoch + timedelta(days=serial)
                 return date_obj.strftime('%d/%m/%Y')
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError, OverflowError):
+            pass   # OverflowError: "inf" and "1e999" are numbers to float()
 
     # Date type: convert Excel serial numbers to DD/MM/YYYY
-    if data_type == "date" and isinstance(val, (int, float)):
+    if data_type == "date" and isinstance(val, (int, float)) and math.isfinite(val):
         serial = int(val)
         # Realistic Excel date serials only (see MIN_EXCEL_DATE_SERIAL)
         if MIN_EXCEL_DATE_SERIAL <= serial <= MAX_EXCEL_DATE_SERIAL:
@@ -480,7 +481,7 @@ def format_value_tab3(val, data_type: str = "text"):
                 pass  # Fall through to string conversion
 
     # Number type: strip trailing .0 from whole numbers
-    if data_type == "number" and isinstance(val, float) and val == int(val):
+    if data_type == "number" and isinstance(val, float) and val.is_integer():
         return str(int(val))
 
     # Number type (string path): data files load with dtype=str, so whole

@@ -135,6 +135,7 @@ class BulkPDFGenerator:
     _check_error_rows = frozenset()   # spreadsheet rows whose PDF would lose something
     _row_marks = {}              # {spreadsheet row: 'error_row' | 'warning_row'} for the record list
     _all_row_marks = None        # the same, from the last check of every row
+    _check_failed = False        # the last check of the selected rows could not run
     _recheck_after = None        # id of the pending re-check, while rows are being clicked
     _results_showing = False     # the last batch's result is still on screen
     # What the Analyse and Map tabs' strips last said, by tab: (kind, text).
@@ -3495,6 +3496,7 @@ class BulkPDFGenerator:
         self.selected_rows = {}
         self._load_counts = None
         self._check_counts = None
+        self._check_failed = False
         self._checked_key = None
         self._check_error_rows = frozenset()
         self._row_marks = {}
@@ -3553,6 +3555,8 @@ class BulkPDFGenerator:
             parts.append(f"{to_check} rows have something to check.")
         return " ".join(parts)
 
+    _CHECK_FAILED = "The check could not run, so no row has been checked."
+
     def _check_summary_tab3(self):
         """(kind, text) for the strip: the count line and any notes.
 
@@ -3563,7 +3567,9 @@ class BulkPDFGenerator:
         """
         blanks = self._blank_fields_noted
         notes = self._validation_notes - (1 if blanks else 0)
-        if self._check_counts is None:      # nothing has been checked
+        if self._check_failed:
+            text, problems, to_check = self._CHECK_FAILED, 0, 1
+        elif self._check_counts is None:    # nothing has been checked
             text, problems, to_check = "", 0, 0
         else:
             ready, problems, to_check = self._check_counts
@@ -3924,6 +3930,7 @@ class BulkPDFGenerator:
             # Validate and show preview
             self._load_counts = None
             self._check_counts = None
+            self._check_failed = False
             self._checked_key = None
             self._row_marks = {}
             self._all_row_marks = None
@@ -4027,7 +4034,8 @@ class BulkPDFGenerator:
 
         Returns preflight findings. They quote cell values, so they go on
         screen only and are never logged. A check that fails must not stop a
-        load: it is logged by type name and counts as no findings.
+        load: it is logged by type name and returns None, never an empty
+        list, which would read as "nothing to fix".
         """
         if not indices or not self.analyzed_fields:
             return []
@@ -4053,7 +4061,7 @@ class BulkPDFGenerator:
                 encodable=generation.can_draw, format_value=self.format_value_tab3)
         except Exception as e:
             self.logger.error("Check before generating failed: %s", type(e).__name__)
-            return []
+            return None
 
     @staticmethod
     def _marks_from(findings):
@@ -4125,16 +4133,23 @@ class BulkPDFGenerator:
         # checked too when only some are selected, so an unticked row keeps
         # its colour in the record list.
         findings = self._run_preflight_tab3(checked)
+        self._check_failed = findings is None
+        findings = findings or []
         marks = self._marks_from(findings)
         if len(checked) == len(every_row):
-            self._all_row_marks = dict(marks)
+            self._all_row_marks = None if self._check_failed else dict(marks)
         elif self._all_row_marks is None or not selection_only:
-            self._all_row_marks = self._marks_from(self._run_preflight_tab3(every_row))
+            all_findings = self._run_preflight_tab3(every_row)
+            self._all_row_marks = (None if all_findings is None
+                                   else self._marks_from(all_findings))
         selected_rows = {data_loading.excel_row_number(idx) for idx in checked}
+        # A row whose check could not run must not be called ready.
+        others = self._all_row_marks
+        if others is None:
+            others = {data_loading.excel_row_number(idx): 'unchecked_row' for idx in every_row}
         self._row_marks = {
-            **{row: mark for row, mark in self._all_row_marks.items()
-               if row not in selected_rows},
-            **marks}
+            **{row: mark for row, mark in others.items() if row not in selected_rows},
+            **({row: 'unchecked_row' for row in selected_rows} if self._check_failed else marks)}
         error_rows = {row for row, mark in marks.items() if mark == 'error_row'}
         check_rows = (set(marks) | missing_rows) - error_rows
         self._check_error_rows = frozenset(error_rows)
@@ -4148,6 +4163,12 @@ class BulkPDFGenerator:
         # Display warnings
         self.validation_text_tab3.config(state=tk.NORMAL)
         self.validation_text_tab3.delete(1.0, tk.END)
+
+        if self._check_failed:
+            self.validation_text_tab3.insert(
+                tk.END, f"{self._CHECK_FAILED} Look over your spreadsheet before you "
+                        "press Generate, or load it again to retry."
+                        + ("\n" if warnings else ""), 'problem')
 
         # Problems that change what is printed come first: the box shows a
         # few lines at a time and these are the ones that must be seen.
@@ -4170,14 +4191,17 @@ class BulkPDFGenerator:
             self.validation_text_tab3.insert(
                 tk.END, "No rows are selected. Click a row to select it, or press "
                         "Select All.", 'check')
-        elif not warnings and not listed:
+        elif not warnings and not listed and not self._check_failed:
             self.validation_text_tab3.insert(
                 tk.END, "Every selected row is ready: nothing was found to fix.", 'ok')
         if hasattr(self, 'check_count_strip_tab3'):
             ready, problems, to_check = self._check_counts
-            self.check_count_strip_tab3.show(
-                'error' if problems else 'warning' if (to_check or not checked) else 'success',
-                self.check_count_line(*self._check_counts))
+            if self._check_failed:
+                self.check_count_strip_tab3.show('warning', self._CHECK_FAILED)
+            else:
+                self.check_count_strip_tab3.show(
+                    'error' if problems else 'warning' if (to_check or not checked) else 'success',
+                    self.check_count_line(*self._check_counts))
         # Coloured line by line: the "all good" line is green and anything
         # to check is amber, whatever else is in the box.
         note_count = 0
@@ -4297,7 +4321,9 @@ class BulkPDFGenerator:
             dyn_values, missing = self._row_cells_tab3(row)
 
             excel_row = data_loading.excel_row_number(idx)
-            mark = self._row_marks.get(excel_row) or ('warning_row' if missing else None)
+            mark = self._row_marks.get(excel_row)
+            if missing and mark in (None, 'unchecked_row'):
+                mark = 'warning_row'
             if missing:
                 warning_count += 1
             else:
@@ -4366,6 +4392,8 @@ class BulkPDFGenerator:
             return "Problem: see Validation"
         if mark == 'warning_row':
             return "Check: see Validation"
+        if mark == 'unchecked_row':
+            return "Not checked"
         return "Ready"
 
     def _apply_row_marks_tab3(self):
@@ -4378,10 +4406,11 @@ class BulkPDFGenerator:
             # cells and "Missing" are worked out again from the row itself.
             cells, missing = self._row_cells_tab3(self.df.loc[info['index']])
             values[2:2 + len(cells)] = cells
-            mark = mark or ('warning_row' if missing else None)
+            if missing and mark in (None, 'unchecked_row'):
+                mark = 'warning_row'
             values[-1] = self._row_status_text(missing, mark)
             tags = [t for t in tree.item(item_id, 'tags')
-                    if t not in ('error_row', 'warning_row', 'success_row')]
+                    if t not in ('error_row', 'warning_row', 'success_row', 'unchecked_row')]
             tree.item(item_id, values=values, tags=tags + [mark] if mark else tags)
 
     def _schedule_recheck_tab3(self):

@@ -236,3 +236,17 @@ class TestAStudentCalledNan:
         _warnings, values = _fill(pdf, tmp_path / 'out.pdf',
                                   [_field('First_Name')], {'First_Name': 'nan'})
         assert values['First_Name'] == 'nan'
+
+
+# ── Infinity is not a date ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize('word', ['inf', '-inf', 'Infinity', '1e999'])
+@pytest.mark.parametrize('data_type', ['date', 'number', 'text'])
+def test_infinity_prints_as_typed(word, data_type):
+    """int(float('inf')) raises OverflowError, which stopped the whole check."""
+    assert generation.format_value_tab3(word, data_type=data_type) == word
+
+
+@pytest.mark.parametrize('data_type', ['date', 'number', 'text'])
+def test_a_float_infinity_does_not_raise(data_type):
+    assert generation.format_value_tab3(float('inf'), data_type=data_type) == 'inf'

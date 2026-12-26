@@ -400,6 +400,62 @@ class TestFindingsStayOnScreen:
         assert any('RuntimeError' in line for line in records)
 
 
+# ── A check that could not run ───────────────────────────────────────────────
+
+class TestACheckThatCouldNotRun:
+    """It used to come back as an empty list, which reads as "all ready"."""
+
+    def _failed_app(self, tmp_path, csv_text=CLEAN):
+        with mock.patch.object(pdf_generator.preflight, 'run_preflight',
+                               side_effect=RuntimeError('Quill-Fixture went wrong')):
+            return _loaded_app(tmp_path, csv_text)
+
+    def test_the_strip_and_the_list_say_so_and_nothing_is_called_ready(self, tmp_path):
+        app = self._failed_app(tmp_path)
+        kind, text = app._strip_state
+        assert kind == 'warning'
+        assert text == ("Loaded 3 rows from students.csv. "
+                        "The check could not run, so no row has been checked.")
+        box = app.validation_text_tab3
+        assert 'The check could not run' in box.text
+        assert 'nothing was found to fix' not in box.text
+        assert box.tag_of('The check could not run') == 'problem'
+        assert 'Quill-Fixture' not in box.text
+        assert set(app.tree_tab3.statuses().values()) == {'Not checked'}
+
+    def test_missing_identifiers_are_still_listed(self, tmp_path):
+        app = self._failed_app(tmp_path, MIXED)
+        assert 'Missing Surname' in app.validation_text_tab3.text
+        assert app.tree_tab3.statuses()[4].startswith('Missing: ')
+
+    def test_the_next_check_that_runs_clears_the_message(self, tmp_path):
+        app = self._failed_app(tmp_path)
+        app._recheck_selection_tab3(force=True)
+        assert app._strip_state == ('success', '3 rows ready.')
+        assert 'could not run' not in app.validation_text_tab3.text
+        assert set(app.tree_tab3.statuses().values()) == {'Ready'}
+
+    def test_unticked_rows_are_not_called_ready_when_only_their_check_failed(self, tmp_path):
+        real = pdf_generator.preflight.run_preflight
+
+        def fails_on_every_row(rows, *args, **options):
+            if len(rows) == 3:
+                raise RuntimeError('went wrong')
+            return real(rows, *args, **options)
+
+        with mock.patch.object(pdf_generator.preflight, 'run_preflight', fails_on_every_row):
+            app = _loaded_app(tmp_path, CLEAN)
+            _toggle(app, 2)
+        assert app._check_counts == (2, 0, 0)
+        assert app.tree_tab3.statuses() == {2: 'Not checked', 3: 'Ready', 4: 'Ready'}
+
+    def test_infinity_in_a_date_column_is_a_finding_not_a_failure(self, tmp_path):
+        for word in ('inf', 'Infinity', '-inf', '1e999'):
+            app = _loaded_app(tmp_path, CLEAN.replace('01/01/2011', word))
+            assert app._check_counts == (2, 0, 1)
+            assert f"'{word}' is not a date the app can read" in app.validation_text_tab3.text
+
+
 def test_the_app_passes_generation_s_own_rules_to_the_check(tmp_path):
     """run_preflight gets the selected rows with their index kept, the file
     names generation would use, the form font's can-draw test and the app's
