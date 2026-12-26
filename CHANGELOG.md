@@ -22,14 +22,14 @@ Changes since v2.19.
 ### Changed
 
 - A new look, a new icon, and Australian spelling ("Analyse"). Tabs are Home, 1 Analyse Form, 2 Map Fields, 3 Generate PDFs and About.
-- No more pop-up message boxes. Messages and questions appear inside the window.
+- No more pop-up message boxes. Messages and questions appear inside the window. Choosing a sheet, reviewing field types and naming a template still open a small window.
 - The school name and year are asked for on the Home screen and can be skipped.
 - You can go straight to generating. The form's fields are read for you if you have not analysed it.
 - A large spreadsheet loads without freezing the window.
-- Row numbers match the row numbers Excel shows.
+- Row numbers match the row numbers Excel shows. This includes the file name used when a row has no name or number (`Row_2` is the first row under the headings).
 - The update download link is built by the app from a checked version number.
 - Preview pictures are cached in a local folder instead of Documents.
-- Updated the PDF library (pypdf 7.4.0).
+- Updated libraries: pypdf 7.4.0 and cryptography 51.0.1.
 
 ### Fixed
 
@@ -37,6 +37,9 @@ Changes since v2.19.
 - Words such as "None" and "N/A" are kept as text, and a student named Nan is no longer treated as blank.
 - A real date cell in a text or number field could print as 2008-04-21 00:00:00. It now prints as DD/MM/YYYY.
 - CSV files saved as UTF-16 now load.
+- A CSV whose rows end in a stray comma no longer shifts every value one column.
+- A spreadsheet with headings and no rows is now refused with a plain message.
+- Scrolling a page with the mouse wheel no longer changes the value of a drop-down list under the pointer.
 - Generate stays off while PDFs are being made, so a second batch cannot start on top of the first.
 - Damaged settings and template files are handled with a plain message. A damaged settings file keeps its good values, and the original is copied to `settings.json.bad`.
 - Names, numbers and other student data are kept out of `app.log`, including when the app crashes.

@@ -54,9 +54,9 @@ Built for the VCAA Special Examination Arrangements Evidence Application form, a
 - **Three steps on the Home screen.** Choose your PDF form, choose your spreadsheet, then check and create the PDFs.
 - **Checks every row first.** It lists rows where text will be cut off, a tick box or list value will not work, or a name is missing. Nothing is made until you say so.
 - **One PDF for each row.** You can also make one combined PDF for printing.
-- **A run summary.** A spreadsheet in the output folder lists each row, the file made for it and anything to check.
+- **A run summary.** A spreadsheet in the output folder lists each row you chose, the file made for it and anything to check.
 - **Cancel** stops a batch after the PDF being written. The PDFs already made are kept.
-- **Plain messages.** Problems are explained inside the window. There are no pop-up alert boxes.
+- **Plain messages.** Problems are explained inside the window, not in pop-up alert boxes.
 - **Character boxes.** It finds forms that give one box to each letter and spreads your text across them.
 - **Templates.** Save a form's settings and load them next time.
 - **A practice form.** "Try it with a sample form" makes a form and five invented students.
@@ -115,7 +115,7 @@ On first run the Home screen offers to record your **school name** and **year**.
 
 ## Try it first
 
-On the Home screen, press **Try it with a sample form**. The app makes a practice form and five invented students, loads them, and waits for you to press **Check and create the PDFs**.
+On the Home screen, press **Try it with a sample form**. The app makes a practice form and five invented students, loads them, and waits for you to press **Check and create the PDFs**. The practice files, and the PDFs made from them, are kept in a `Sample` folder inside the `BulkPDFGenerator` folder in your Documents.
 
 There are also [sample files to download (ZIP, 2 MB)](samples/Sample%20Files.zip): the VCAA sample form, two spreadsheets of made-up data and three filled-in PDFs from an earlier version. Unzip them, then choose the form and `Evidence Application spreadsheet with data.xlsx`. The workbook has several sheets, so the app asks which one; choose **Data Entry**.
 
@@ -138,9 +138,9 @@ Press **Check and create the PDFs**. The **3 Generate PDFs** tab opens and loads
 </div>
 
 - **Validation** counts the rows that are ready, the rows with a problem that will change what is printed, and the rows worth checking.
-- **Rows in your spreadsheet** shows each row with its Excel row number and a status: Ready, Missing, Problem or Check. Choose which rows to include, or use **Select All** and **Deselect All**.
+- **Rows in your spreadsheet** shows each row with its Excel row number and a status: Ready, Missing, Problem or Check. Every row is included at first. Click a row to leave it out, or use **Select All** and **Deselect All**.
 - Tick **Also make one combined PDF for printing** if you want one file as well.
-- Press the **Generate** button. If there are problems, the app asks first: **Generate anyway** or **Go back**.
+- Press the **Generate** button. If a row has a problem that would change what is printed (text too long for its boxes, or a tick box value the app does not understand), it asks first: **Generate anyway** or **Go back**. Other things to check are listed but do not stop you.
 
 A progress bar shows each PDF as it is made, with a **Cancel** button. When it finishes, a line shows how many PDFs were made, with **Open summary** and **Open Output Folder** buttons.
 
@@ -194,10 +194,10 @@ Use **Cmd** on a Mac and **Ctrl** on Windows.
 - One row for each person, with a heading on each column.
 - Name each heading after the PDF field it fills. Capitals do not matter, and an underscore in a field name matches a space in a heading. Or match them yourself on tab 2.
 - Columns that match no field are ignored.
-- For file names, the app looks for fields called things like surname, last name, first name, given name, name, student number or ID number.
+- For file names, the app looks for fields called surname, last name, family name, first name, given name, forename, full name, name, applicant name, student number, student ID, employee number, employee ID or ID number.
 - Use `.xlsx` or `.csv`. An old `.xls` file cannot be read: open it in Excel and save it as `.xlsx`.
 - If a workbook has more than one sheet, the app asks which one to use.
-- Words such as "None" and "N/A" are kept as text.
+- Words such as "None" and "N/A" are kept as text. In a tick box or list column they mean "leave it blank", unless the form has a choice with that name.
 
 The easiest way to start is **Export Mapping File** on tab 1, then fill in the **Data Entry** sheet.
 
@@ -210,8 +210,8 @@ The easiest way to start is **Export Mapping File** on tab 1, then fill in the *
 | Date (DD/MM/YYYY) | Written the Australian way | `45313` prints `22/01/2024` |
 
 - A real Excel date cell prints as DD/MM/YYYY, whatever the field type.
-- Excel stores dates as numbers. Only numbers from 10000 to 2958465 are turned into dates, so separate day, month and year boxes are left as you typed them.
-- Fields with "date", "DOB", "birth", "born", "expiry", "issued" or "due" in their name are suggested as dates.
+- Excel stores dates as numbers. In a date field, only numbers from 10000 to 2958465 are turned into dates, so a day, month or year typed on its own is left as it is.
+- Fields with "date", "DOB", "birth", "born", "expiry", "issued" or "due" in their name are suggested as dates. Names that also say "day", "month" or "year" are not.
 
 ### Tick boxes, choices and signatures
 
@@ -231,9 +231,9 @@ Many government forms give each letter its own box:
 +-+-+-+-+-+-+-+-+-+-+
 ```
 
-Put the whole value in one cell. The app recognises two kinds:
+Put the whole value in one cell. The app recognises two kinds of text field:
 
-- **One field per box**, named like `Surname[0]`, `Surname_0` or `Surname0`. Numbered names are only grouped when they run in order and sit on the same line.
+- **One field per box**, named like `Surname[0]`, `Surname_0` or `Surname0`. The numbers must run in order. The last two styles must also sit on the same line.
 - **One field the PDF marks as combed**, with a set number of boxes.
 
 If it misses one, set the field to **Text-Combed** in **Review field types** and give the number of boxes. If a value is longer than the boxes, the check warns you before you generate.
@@ -242,7 +242,7 @@ If it misses one, set the field to **Text-Combed** in **Review field types** and
 
 ## What gets saved
 
-**PDFs** go in a `Completed Applications` folder beside your spreadsheet, or in the folder you choose. Each name is made from the person's name or number, the template name, your school and the year:
+**PDFs** go in a `Completed Applications` folder beside your spreadsheet, or in the folder you choose. Each name is made from up to three name or number fields, the template name, your school and the year. If you have not entered a school, the name says `School`. Very long names are cut short.
 
 ```
 Ex_Duis_Evidence Application Wangaratta High School 2026.pdf
@@ -250,7 +250,7 @@ Ex_Duis_Evidence Application Wangaratta High School 2026.pdf
 
 The name parts follow the order of the fields on the form. With no name or number it uses the row number (`Row_5`). If a file already exists, the new one gets `(1)`, `(2)` and so on. Nothing is overwritten.
 
-**Run summary:** `Run summary <date> <time>.xlsx`, saved in the same folder. It contains student names, so treat it like your spreadsheet.
+**Run summary:** `Run summary <date> <time>.xlsx`, saved in the same folder, also when you cancel. It contains student names, so treat it like your spreadsheet.
 
 **Combined PDF** (optional): `<template> - all for printing.pdf`.
 
@@ -264,6 +264,7 @@ The name parts follow the order of the fields on the form. With no name or numbe
 - **Not code-signed.** Windows and macOS show a security warning on first open.
 - **Scanned or picture-only PDFs** have no boxes to fill. Add form fields first, for example with Adobe Acrobat Pro.
 - **Signatures** are not filled.
+- **Password-protected files** cannot be read, either the PDF form or the spreadsheet.
 
 ---
 
@@ -272,7 +273,7 @@ The name parts follow the order of the fields on the form. With no name or numbe
 - Your spreadsheet, PDFs and everything in them stay on your computer.
 - No accounts, no analytics, no crash reporting, no AI.
 - **One network call:** the daily update check to github.com. It sends nothing about you or your students. If there is no connection it is skipped and everything else works.
-- **To turn the daily check off**, close the app, open `settings.json` in the `BulkPDFGenerator` folder in your Documents, set `"update_check_enabled": false` and save. There is no switch for this on screen. The **Check for Updates** button on About still works when you press it.
+- **To turn the daily check off**, close the app, open `settings.json` in the `BulkPDFGenerator` folder in your Documents, add the line `"update_check_enabled": false,` just after the opening `{`, then save. There is no switch for this on screen. The **Check for Updates** button on About still works when you press it.
 - When a newer version exists, a banner offers **Download** or **Not now**. Download opens the release page in your web browser.
 - Spreadsheet values are treated as plain text. They are never run as code.
 - The source code is public.
@@ -291,7 +292,7 @@ See [SECURITY.md](SECURITY.md) for the security policy.
 | Text is cut off in character boxes | Check the number of boxes in **Review field types** |
 | Character boxes are not split | Set the field to **Text-Combed** in **Review field types** |
 | The spreadsheet will not load | Read the message in the window. Old `.xls` files and password-protected files need to be saved again as ordinary `.xlsx` |
-| "A sheet" question appears | Your workbook has several sheets. Choose the one with your data and press **Load this sheet** |
+| A "Choose a sheet" window appears | Your workbook has several sheets. Choose the one with your data and press **Load this sheet** |
 | A saved template will not load | Read the message. The PDF it uses may have moved |
 | Something went wrong | The details are in `app.log` in the `BulkPDFGenerator` folder in your Documents |
 
