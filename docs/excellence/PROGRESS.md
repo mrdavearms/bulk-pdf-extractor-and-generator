@@ -302,3 +302,16 @@ State at the stop:
   `worktree-agent-a50c77bd9f2ca0670`, not merged, not reviewed.
 - Not done: retake `A_16c_clean_bottom.png`, formal code review, draft pull
   request into `test`.
+
+### Release hook: two gaps still open (automated review of 9b6925c)
+
+Both are real and NOT fixed, in `scripts/hooks/block-release.sh`:
+1. GitHub API calls that create a release (the releases endpoint, a
+   `tag_name` field, the graphql createRef and createRelease calls) are not
+   blocked. Only a tag reference path is.
+2. Quotes are removed before git's own options are stripped. A git option
+   whose quoted value holds a space, or a long git option placed before the
+   verb, still gets a tag command through.
+Add failing cases to BLOCKED in tests/test_release_guard_hook.py first, then
+fix. The hook guards against slips only. The new check-tag job in release.yml
+is the stronger control once it is proven on GitHub.
