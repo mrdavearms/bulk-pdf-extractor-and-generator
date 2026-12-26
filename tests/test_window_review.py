@@ -8,7 +8,10 @@ import json
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 import pdf_generator
+import widgets
 from pdf_generator import BulkPDFGenerator
 from tests._headless import build_text_form
 from tests.test_s4_preflight import CLEAN, _HeldThread, _loaded_app, _toggle
@@ -201,3 +204,32 @@ class TestTheFormIsReplaced:
         self._load_template(app, tmp_path)
         assert app._strip_state[1].endswith(
             'Choose your spreadsheet, then press Load & Preview Data.')
+
+
+# ── 3. Return with Num Lock on ───────────────────────────────────────────────
+
+class TestReturnPressesButtons:
+
+    def _bound(self, platform):
+        """{(class, sequence): handler} after installing for one platform."""
+        root = mock.MagicMock()
+        with mock.patch.object(widgets.sys, 'platform', platform):
+            widgets.install_keyboard(root)
+        return {call.args[:2]: call.args[2] for call in root.bind_class.call_args_list}
+
+    @pytest.mark.parametrize('platform', ['win32', 'linux'])
+    def test_num_lock_does_not_take_return_away(self, platform):
+        # Tk reads Command as Mod1, and Mod1 is Num Lock on Windows.
+        bound = self._bound(platform)
+        for cls in ('TButton', 'TCheckbutton', 'TRadiobutton'):
+            sequences = [sequence for name, sequence in bound if name == cls]
+            assert sorted(sequences) == ['<Control-Return>', '<KP_Enter>', '<Return>']
+
+    def test_command_return_is_still_left_to_generate_on_a_mac(self):
+        bound = self._bound('darwin')
+        button = mock.MagicMock()
+        for sequence in ('<Command-Return>', '<Control-Return>'):
+            assert bound['TButton', sequence](mock.MagicMock(widget=button)) is None
+        button.invoke.assert_not_called()
+        assert bound['TButton', '<Return>'](mock.MagicMock(widget=button)) == 'break'
+        button.invoke.assert_called_once_with()

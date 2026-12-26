@@ -106,17 +106,17 @@ def install_keyboard(root):
       to whatever is under the pointer, so scrolling a page of dropdowns
       silently changed whichever one the pointer crossed.
     """
+    # Command on macOS only. Elsewhere Tk reads it as Mod1, which on Windows
+    # is Num Lock: the do-nothing binding then beat <Return> on every button.
+    modifiers = ('Control', 'Command') if sys.platform == 'darwin' else ('Control',)
     for cls in ('TButton', 'TCheckbutton', 'TRadiobutton'):
         for sequence in ('<Return>', '<KP_Enter>'):
             root.bind_class(cls, sequence, _invoke_focused)
         # Ctrl/Cmd+Return is the Generate shortcut, not a press of whichever
         # button has the focus: a more exact binding that does nothing lets
         # the app-wide one run.
-        for modifier in ('Control', 'Command'):
-            try:
-                root.bind_class(cls, f'<{modifier}-Return>', lambda e: None)
-            except tk.TclError:
-                pass   # no Command key on this platform
+        for modifier in modifiers:
+            root.bind_class(cls, f'<{modifier}-Return>', lambda e: None)
     for sequence in ('<MouseWheel>', '<Shift-MouseWheel>', '<TouchpadScroll>',
                      '<Button-4>', '<Button-5>'):
         try:
