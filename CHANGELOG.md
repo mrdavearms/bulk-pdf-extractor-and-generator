@@ -17,6 +17,8 @@ Changes since v2.19.
 - If you close the window while PDFs are being made, the app asks before stopping.
 - Keyboard shortcuts: Ctrl/Cmd+O for the PDF form, Ctrl/Cmd+L for the spreadsheet, Ctrl/Cmd+G or Ctrl/Cmd+Return to create the PDFs.
 - Links to reuse your last form, spreadsheet and output folder.
+- Your own names for the PDF files, made from headings in your spreadsheet, with an example shown as you type. Leave the box empty to keep the standard names.
+- If a saved template's PDF has moved, the app looks for a form with the same name in a few likely folders and asks before using it.
 - A setting to turn the daily update check off (`update_check_enabled` in `settings.json`; there is no switch on screen).
 
 ### Changed

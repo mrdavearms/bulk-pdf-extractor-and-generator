@@ -434,6 +434,7 @@ class AppSettings:
     last_data_path: str = ""
     last_output_dir: str = ""
     school_prompt_shown: bool = False   # the first-run school prompt has been shown
+    filename_pattern: str = ""          # the teacher's own PDF file names; "" is the standard names
 
     @property
     def school_configured(self) -> bool:
@@ -650,6 +651,7 @@ _SETTINGS_ADDED = {
     'last_data_path': (_is_str, ''),
     'last_output_dir': (_is_str, ''),
     'school_prompt_shown': (_is_bool, False),
+    'filename_pattern': (_is_str, ''),
 }
 # Every saved settings key: name -> (check, default). The default is unused
 # for the v2.19 keys (the dataclass supplies it); it is there for one shape.

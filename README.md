@@ -250,6 +250,8 @@ Ex_Duis_Evidence Application Wangaratta High School 2026.pdf
 
 The name parts follow the order of the fields on the form. With no name or number it uses the row number (`Row_5`). If a file already exists, the new one gets `(1)`, `(2)` and so on. Nothing is overwritten.
 
+**Your own file names** (optional): on **3 Generate PDFs**, type a pattern in the **File names** box, or pick headings from the list beside it. A heading goes in curly brackets, for example `{Surname} {First Name} {form}`. You can also use `{form}`, `{school}`, `{year}` (your school year) and `{row}`. If your spreadsheet has its own Year column, use `{column:Year}`. The line under the box shows an example. If a pattern cannot be used, the line says why and the standard names are used.
+
 **Run summary:** `Run summary <date> <time>.xlsx`, saved in the same folder, also when you cancel. It contains student names, so treat it like your spreadsheet.
 
 **Combined PDF** (optional): `<template> - all for printing.pdf`.

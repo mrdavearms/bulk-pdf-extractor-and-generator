@@ -427,3 +427,20 @@ Left as they are:
 
 Nobody has seen these on screen, and 3 and 4 have not been tried on a real
 Windows computer or Mac.
+
+## Stretch 1 and the moved form (stretch 2), 26 December 2026 (Opus 5.6)
+
+- **File names.** One box, a list of headings and an example line on the Generate
+  tab. `generation.check_pattern` decides whether a pattern can be used; an unknown
+  heading, an unpaired bracket or one name for every row gives the standard names,
+  and the line and the result say so. `{year}` is the school year, so a Year column
+  is `{column:Year}`. Setting: `filename_pattern`, written only when not empty.
+- **Moved form.** `app_paths.moved_file_folders` and `find_moved_file`. The form is
+  offered in the strip, never opened unasked, and the template's file changes only
+  when it is saved. The output folder itself is not searched: a filled PDF there can
+  have the blank form's name. Its parent folder is.
+
+Tests: `test_filename_pattern.py`, `test_filename_pattern_setting.py`,
+`test_names_panel.py`, `test_moved_form.py`, and steps in `test_s5_keyboard.py`.
+`tests/conftest.py` keeps every test out of the real Documents, Downloads and Desktop.
+Nobody has seen either on screen.

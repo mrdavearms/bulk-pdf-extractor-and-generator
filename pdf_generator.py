@@ -37,7 +37,7 @@ from PIL import Image, ImageTk
 # global: tests/test_startup_smoke.py and scripts/verify_e2e.py patch it here.
 from app_paths import (
     get_resource_path, _resolve_data_dir, _setup_app_logging, app_logger,
-    usable_templates_dir,
+    usable_templates_dir, find_moved_file, moved_file_folders,
 )
 from updates import (
     _get_build_info, _ssl_contexts, check_for_update, _should_check_for_update,
@@ -165,6 +165,9 @@ class BulkPDFGenerator:
     # could not be made. None until a batch has run.
     _run_files = {'summary': None, 'combined': None, 'combine_failed': False}
     _preconfigured_fields = frozenset()
+    _pattern_kept = ''           # the file name pattern last written to settings.json
+    _names_preview_after = None  # id of the pending refresh of the file name preview
+    _names_note = ''             # why the last batch did not use the teacher's pattern
 
     # How long "Stop and close" waits for the PDF being written to finish.
     CLOSE_WAIT_SECONDS = 5
@@ -328,6 +331,7 @@ class BulkPDFGenerator:
         # Signal the generation worker (if any) to stop before we tear down
         # the window, so it doesn't write more PDFs or touch a destroyed root.
         self._closing = True
+        self._keep_filename_pattern()
         self._close_preview_generator()
         self.root.destroy()
 
@@ -452,6 +456,7 @@ class BulkPDFGenerator:
                 self.update_status(
                     "School set for this session only (settings could not be saved)", 'warning'
                 )
+            self._schedule_names_preview_tab3()
             # Update header if it's showing
             if hasattr(self, 'header_school'):
                 self.header_school.config(
@@ -999,6 +1004,7 @@ class BulkPDFGenerator:
         self.settings.school_name = name
         self.settings.school_year = year or str(datetime.now().year)
         saved = self._school_card_done()
+        self._schedule_names_preview_tab3()
         self.header_school.config(
             text=f"{self.settings.school_name}  |  {self.settings.school_year}")
         if saved:
@@ -1535,12 +1541,15 @@ class BulkPDFGenerator:
         if strip is not None:
             strip.show(kind, text, tuple(buttons), focus)
 
-    def _notify_template(self, kind, text):
+    def _notify_template(self, kind, text, buttons=(), focus=None):
         """About a saved template: it is loaded from the Analyse tab and from
         the Generate tab, so say it on both."""
-        self._notify('analyse', kind, text)
+        self._notify('analyse', kind, text, buttons, focus)
         if not self._generating:
-            self._set_strip_tab3(kind, text)
+            self._set_strip_tab3(kind, text, buttons, focus)
+        if buttons and self.notebook.select() == str(getattr(self, 'tab1_page', '')):
+            # The strip shown last takes the keyboard: it must be the one in view.
+            self._notify('analyse', kind, text, buttons, focus)
 
     def update_status(self, message, level='info'):
         """Update the status bar message.
@@ -1819,10 +1828,68 @@ class BulkPDFGenerator:
         if filepath:
             self.load_template_config(filepath)
 
-    def load_template_config(self, filepath: str):
-        """Load template configuration."""
+    MOVED_FORM_CHOICES = 3       # most folders offered when a form is found in several
+    _CHOOSE_PDF_AGAIN = (" Choose the PDF with Browse on the Analyse Form tab and press "
+                         "Analyse Fields.")
+
+    @staticmethod
+    def _folder_labels(paths) -> list:
+        """A short name for the folder each path is in, no two the same."""
+        labels = []
+        for depth in (1, 2):
+            labels = ['/'.join(Path(p).parent.parts[-depth:]) for p in paths]
+            if len(set(labels)) == len(labels):
+                return [elide(label, 30) for label in labels]
+        return [elide(os.path.dirname(p), 45) for p in paths]
+
+    def _offer_moved_form(self, filepath, pdf_path, message) -> bool:
+        """The template's PDF is not where it was: look for it by name, and ask.
+        False, having said nothing, when there is none to offer.
+
+        Only a short list of folders is read (app_paths.moved_file_folders).
+        A form that is found is offered, never opened unasked: another form
+        can have the same file name.
+        """
+        settings = self.settings
+        found = find_moved_file(pdf_path, moved_file_folders(
+            filepath, settings.last_pdf_path, settings.last_data_path,
+            settings.last_output_dir)).matches
+        if not found:
+            return False
+        offered = found[:self.MOVED_FORM_CHOICES]
+        labels = self._folder_labels(offered)
+
+        def use(path):
+            return lambda: self.load_template_config(filepath, found_pdf=path)
+
+        def leave():
+            self._notify_template('error', message + self._CHOOSE_PDF_AGAIN)
+
+        if len(found) == 1:
+            question = f" Found a form with the same name in {labels[0]}. Use it?"
+            buttons = [("Use this form", use(found[0])), ("Not now", leave)]
+        else:
+            some = (f" Here are the first {len(offered)}." if len(found) > len(offered) else "")
+            question = (f" Found forms with the same name in {len(found)} folders.{some} "
+                        "Which folder's form do you want to use?")
+            buttons = [(label, use(path)) for label, path in zip(labels, offered)]
+            buttons.append(("None of these", leave))
+        # The keyboard lands on the choice that changes nothing.
+        self._notify_template('warning', message + question, buttons, len(buttons) - 1)
+        return True
+
+    def load_template_config(self, filepath: str, found_pdf: str = ''):
+        """Load template configuration.
+
+        found_pdf is the PDF to use in place of the saved path, once the
+        teacher has agreed to it (_offer_moved_form). The template's file is
+        not changed until they save it.
+        """
         try:
             template = TemplateConfig.from_file(filepath)
+            if found_pdf:
+                template.pdf_path = found_pdf
+                template.pdf_filename = os.path.basename(found_pdf)
             pdf_path = template.pdf_path
             if not pdf_path or not os.path.exists(pdf_path):
                 # Used to fall through to "Template Loaded" and jump to the
@@ -1831,12 +1898,13 @@ class BulkPDFGenerator:
                     f"Template '{template.template_name}': its PDF was not found", 'error')
                 # The file name only: the folder can name a person.
                 pdf_name = os.path.basename(str(pdf_path or '').replace('\\', '/'))
+                message = (f"The template {template.template_name} was not loaded: its PDF"
+                           + (f", {pdf_name}," if pdf_name else "")
+                           + " is no longer where it was.")
+                if self._offer_moved_form(filepath, pdf_path, message):
+                    return
                 self._notify_template(
-                    'error',
-                    f"The template {template.template_name} was not loaded: its PDF"
-                    + (f", {pdf_name}," if pdf_name else "")
-                    + " is no longer where it was. Choose the PDF with Browse on the "
-                      "Analyse Form tab and press Analyse Fields.")
+                    'error', message + self._CHOOSE_PDF_AGAIN)
                 return
             # Read the PDF before anything on screen changes. With this
             # template open but another form's fields still in memory, Save
@@ -1927,16 +1995,29 @@ class BulkPDFGenerator:
             self.update_status(f"Template loaded: {self.current_template.template_name}", 'success')
             self.header_status.config(text=f"Template: {self.current_template.template_name}")
             self.status_template.config(text=self.current_template.template_name)
+            loaded_kind, moved = 'success', ''
+            if found_pdf:
+                moved = (f"It is using the form in {self._folder_labels([found_pdf])[0]}. "
+                         "Press Save Template on the Analyse Form tab to remember that. ")
+                in_form = {field.field_name for field in self.analyzed_fields}
+                gone = len(set(saved_cols) - in_form)
+                if gone:
+                    # The same file name, but not the same form.
+                    loaded_kind = 'warning'
+                    moved += (f"{gone} matched {'field is' if gone == 1 else 'fields are'} "
+                              "not in this form, so check it is the right one. ")
             self._notify_template(
-                'success',
+                loaded_kind,
                 f"Loaded the template {self.current_template.template_name}. "
-                "Choose your spreadsheet, then press Load & Preview Data.")
+                f"{moved}Choose your spreadsheet, then press Load & Preview Data.")
             if self._form_changed_tab3():
                 # The rows on the Generate tab were checked again: say so there.
-                loaded = f"Loaded the template {self.current_template.template_name}."
-                self._notify('analyse', 'success', loaded)
+                loaded = f"Loaded the template {self.current_template.template_name}. {moved}".rstrip()
+                self._notify('analyse', loaded_kind, loaded)
                 if not self._generating:
                     kind, checked = self._check_summary_tab3()
+                    if loaded_kind == 'warning' and kind != 'error':
+                        kind = 'warning'
                     self._set_strip_tab3(kind, f"{loaded} {checked}".rstrip())
 
             # Switch to Tab 2 or 3
@@ -3396,6 +3477,7 @@ class BulkPDFGenerator:
                              "\"Completed Applications\" folder beside your spreadsheet.",
             font=font(10), fg=COLORS['text_secondary'], bg=COLORS['bg_surface'],
             anchor=tk.W, justify=tk.LEFT, width=1)).pack(fill=tk.X)
+        self._build_names_row_tab3(file_inner)
         # Return in any of the three boxes does what this card's button does.
         for entry in (self.pdf_entry_tab3, self.excel_entry_tab3, self.output_entry_tab3):
             for sequence in ('<Return>', '<KP_Enter>'):
@@ -3661,6 +3743,10 @@ class BulkPDFGenerator:
         if hasattr(self, 'combine_check_tab3'):
             # The choice was read when the batch began; ticking it now would do nothing.
             self.combine_check_tab3.config(state=tk.DISABLED if running else tk.NORMAL)
+        if hasattr(self, 'names_entry_tab3'):
+            # So were the file names.
+            for widget in (self.names_entry_tab3, self.names_add_btn_tab3):
+                widget.configure(state=tk.DISABLED if running else tk.NORMAL)
         if running:
             self.cancel_btn_tab3.config(state=tk.NORMAL, text="Cancel")
             self.progress_frame_tab3.pack(
@@ -3823,6 +3909,149 @@ class BulkPDFGenerator:
     def _show_check_summary_tab3(self):
         """Put the check's count line in the strip."""
         self._set_strip_tab3(*self._check_summary_tab3())
+
+    # ── Generate tab: what the PDFs are called ──
+
+    def _build_names_row_tab3(self, parent):
+        """The file name pattern: one box, the headings to add, one preview line."""
+        self._pattern_kept = self.settings.filename_pattern
+        self.names_pattern_var = tk.StringVar(value=self._pattern_kept)
+        row = tk.Frame(parent, bg=COLORS['bg_surface'])
+        row.pack(fill=tk.X, pady=(SPACING['element_gap'], 0))
+        tk.Label(row, text="File names:", width=18, anchor=tk.W,
+                 font=font(11), fg=COLORS['text_primary'], bg=COLORS['bg_surface']).pack(side=tk.LEFT)
+        self.names_entry_tab3 = ttk.Entry(row, textvariable=self.names_pattern_var, width=20)
+        self.names_entry_tab3.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.names_combo_tab3 = ttk.Combobox(row, state='readonly', width=18)
+        self.names_combo_tab3.pack(side=tk.LEFT, padx=(0, 8))
+        self.names_add_btn_tab3 = ttk.Button(
+            row, text="Add to name", command=self.add_to_file_name, bootstyle='outline-primary')
+        self.names_add_btn_tab3.pack(side=tk.LEFT)
+        self.names_preview_tab3 = wrap_to_width(tk.Label(
+            parent, text="", font=font(10), fg=COLORS['text_secondary'],
+            bg=COLORS['bg_surface'], anchor=tk.W, justify=tk.LEFT, width=1))
+        self.names_preview_tab3.pack(fill=tk.X)
+        for sequence in ('<Return>', '<KP_Enter>'):
+            self.names_entry_tab3.bind(sequence, lambda e: self.file_names_done() or 'break')
+        self.names_entry_tab3.bind('<FocusOut>', lambda e: self.file_names_done(), add='+')
+        self.names_pattern_var.trace_add('write', lambda *_: self._file_names_typed())
+        self._refresh_names_preview_tab3()
+
+    def _naming_ctx(self):
+        """What generation.build_output_name needs, from the app as it is now.
+
+        Its pattern is the one typed: generation.check_pattern says whether
+        it can be used.
+        """
+        return {
+            'template_name': (self.template_name_var.get().strip()
+                              or (self.current_template.template_name
+                                  if self.current_template else '')
+                              or 'Form'),
+            'school_name': self.settings.school_name or "School",
+            'school_year': self.settings.school_year or str(datetime.now().year),
+            'filename_pattern': self.settings.filename_pattern,
+        }
+
+    @staticmethod
+    def _pattern_problem_words(check) -> str:
+        """Why a pattern cannot be used, or ''."""
+        if check.problem == 'brackets':
+            return "A curly bracket has no partner in your pattern"
+        if check.problem == 'unknown':
+            names = ', '.join(elide(name, 30) for name in check.unknown)
+            return f"Your spreadsheet has no heading for {names}"
+        if check.problem == 'same':
+            return "Your pattern gives every row the same name"
+        return ''
+
+    def names_preview_words(self):
+        """(kind, text) for the line under the file name box.
+
+        The example is the first loaded row's name. It holds cell values: it
+        goes on screen and never into app.log.
+        """
+        ctx = self._naming_ctx()
+        rows = [] if self.df is None else (self._selected_indices_tab3() or list(self.df.index))
+        check = generation.check_pattern(ctx, self.df, rows)
+        problem = self._pattern_problem_words(check)
+        if not rows:
+            if problem:
+                return 'warning', f"{problem}, so the standard names will be used."
+            if check.pattern:
+                return 'info', "Load a spreadsheet to see an example."
+            return 'info', ("Leave empty for the standard names, or add headings from "
+                            "the list to make your own.")
+        first = self.df.index[0]
+        critical = [f for f in self.analyzed_fields if f.is_critical]
+        example = elide(generation.build_output_name(
+            dict(ctx, filename_pattern=check.pattern), self.df.loc[first], first, critical)[2], 70)
+        if problem:
+            return 'warning', f"{problem}, so the standard names will be used: {example}"
+        if check.repeats:
+            return 'warning', (f"Example: {example}. Some rows share a name, so a number "
+                               "such as (1) will be added to tell them apart.")
+        if not check.pattern:
+            return 'info', f"Standard name, for example: {example}"
+        return 'info', f"Example: {example}"
+
+    def file_name_choices(self) -> list:
+        """The placeholders offered: the spreadsheet's headings, then the fixed four."""
+        headings = [] if self.df is None else [
+            generation.placeholder_for_column(column) for column in self.df.columns]
+        fixed = ['{' + name + '}' for name in generation.FIXED_PLACEHOLDERS]
+        return list(dict.fromkeys([h for h in headings if h] + fixed))
+
+    def _schedule_names_preview_tab3(self):
+        """Refresh the preview line shortly after the last key press or click:
+        it names every selected row, to find any that share a name."""
+        if not hasattr(self, 'names_preview_tab3'):
+            return   # no window (tests)
+        if self._names_preview_after is not None:
+            self.root.after_cancel(self._names_preview_after)
+        self._names_preview_after = self.root.after(150, self._refresh_names_preview_tab3)
+
+    def _refresh_names_preview_tab3(self):
+        self._names_preview_after = None
+        if self._closing:
+            return
+        kind, text = self.names_preview_words()
+        self.names_preview_tab3.config(
+            text=text, fg=COLORS['warning' if kind == 'warning' else 'text_secondary'])
+        choices = self.file_name_choices()
+        self.names_combo_tab3.configure(values=choices)
+        if self.names_combo_tab3.get() not in choices:
+            self.names_combo_tab3.set(choices[0])
+
+    def _file_names_typed(self):
+        self.settings.filename_pattern = self.names_pattern_var.get().strip()
+        self._schedule_names_preview_tab3()
+
+    def add_to_file_name(self):
+        """"Add to name": put the chosen placeholder in the box, at the cursor."""
+        self.names_entry_tab3.insert(tk.INSERT, self.names_combo_tab3.get())
+        self.names_entry_tab3.focus_set()
+
+    def _keep_filename_pattern(self) -> bool:
+        """Save the pattern if it has changed. True if it had.
+
+        A pattern holds the spreadsheet's headings: it is never logged.
+        """
+        settings = getattr(self, 'settings', None)
+        pattern = getattr(settings, 'filename_pattern', self._pattern_kept)
+        if pattern == self._pattern_kept:
+            return False
+        self._pattern_kept = pattern
+        if not self._save_settings_quietly() and not self._closing:
+            self._set_status_bar(
+                "File names set for this session only (settings could not be saved)", 'warning')
+        return True
+
+    def file_names_done(self):
+        """The box was left, or Return pressed: save, and check the rows again,
+        because rows that would share a name are listed under Validation."""
+        if self._keep_filename_pattern():
+            self._recheck_selection_tab3(force=True)
 
     def _get_preview_fields(self) -> list:
         """Return the list of PDFField objects to use as dynamic preview columns.
@@ -4311,14 +4540,9 @@ class BulkPDFGenerator:
             names = None
             settings = getattr(self, 'settings', None)
             if settings is not None:            # no settings: no window (tests)
-                ctx = {
-                    'template_name': (self.template_name_var.get().strip()
-                                      or (self.current_template.template_name
-                                          if self.current_template else '')
-                                      or 'Form'),
-                    'school_name': settings.school_name or "School",
-                    'school_year': settings.school_year or str(datetime.now().year),
-                }
+                ctx = self._naming_ctx()
+                ctx['filename_pattern'] = generation.check_pattern(
+                    ctx, self.df, indices).pattern
                 critical = [f for f in self.analyzed_fields if f.is_critical]
                 # The name generation would give each PDF, before any "(n)".
                 names = [generation.build_output_name(ctx, row, idx, critical)[2]
@@ -4860,6 +5084,7 @@ class BulkPDFGenerator:
         ready = (selected > 0 and not self._generating and not self._loading
                  and not self._confirming_tab3 and not self._other_spreadsheet_chosen())
         self.generate_btn_tab3.config(text=text, state=tk.NORMAL if ready else tk.DISABLED)
+        self._schedule_names_preview_tab3()
 
     def start_generation_tab3(self, confirmed=False):
         """Start PDF generation for Tab 3.
@@ -4912,6 +5137,9 @@ class BulkPDFGenerator:
                            "Generate again.")
             return
 
+        # A click on Generate does not always take the keyboard from the box.
+        self.file_names_done()
+
         # Rows whose PDF would lose something (a value cut off, a box left
         # unticked) do not block the batch: the teacher may know better. They
         # are asked once, in the strip. Never a message box.
@@ -4924,7 +5152,12 @@ class BulkPDFGenerator:
                 return
 
         # ── Snapshot all shared state in the main thread ──
+        names = generation.check_pattern(
+            self._naming_ctx(), self.df, self._selected_indices_tab3())
+        problem = self._pattern_problem_words(names)
+        self._names_note = f"{problem}, so the standard names were used." if problem else ''
         ctx = {
+            'filename_pattern': names.pattern,      # '' is the standard names
             'pdf_path': self.pdf_template_path.get(),
             'excel_path': self.excel_file_path.get(),
             'df': self.df.copy(),
@@ -5323,6 +5556,8 @@ class BulkPDFGenerator:
         if run_files['combine_failed']:
             detail_lines.append(
                 "The combined PDF could not be made. The individual PDFs are fine.")
+        if self._names_note:
+            detail_lines.append(self._names_note)
         detail_lines.append("")
         if stopped_of is not None:
             detail_lines.append(

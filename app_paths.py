@@ -124,6 +124,114 @@ def usable_templates_dir(configured, data_dir) -> TemplatesDir:
     return TemplatesDir(last_resort, 'temporary')
 
 
+class MovedFile(NamedTuple):
+    """What find_moved_file found."""
+    name: str       # the file name looked for, '' if there was none
+    matches: tuple  # full paths of files with that name, in the order searched
+
+    @property
+    def found(self) -> str:
+        """The one match, or '' when there is none or more than one."""
+        return self.matches[0] if len(self.matches) == 1 else ''
+
+
+def _is_network_path(path) -> bool:
+    """True for a server's path (\\\\server\\share or //server/share)."""
+    return path.strip().replace('\\', '/').startswith('//')
+
+
+def _folder_of(path) -> str:
+    """The folder holding ``path``, or '' unless that is a full local path."""
+    if not isinstance(path, str) or not path.strip() or '\x00' in path:
+        return ''
+    folder = os.path.dirname(path.strip().rstrip('/\\'))
+    if not folder or _is_network_path(folder) or not _is_full_local_path(folder):
+        return ''
+    return folder
+
+
+def home_folders() -> list:
+    """Documents, Downloads and Desktop, and OneDrive's copies of them.
+
+    A school's Windows computer often keeps Documents and Desktop inside
+    OneDrive; the ones in the home folder are then missing or empty.
+    """
+    home = os.path.expanduser('~')
+    folders = [os.path.join(home, name) for name in ('Documents', 'Downloads', 'Desktop')]
+    for variable in ('OneDriveCommercial', 'OneDrive'):
+        root = os.environ.get(variable)
+        if root:
+            folders += [os.path.join(root, name) for name in ('Documents', 'Desktop')]
+    return folders
+
+
+def moved_file_folders(template_path='', last_pdf='', last_data='',
+                       last_output_dir='') -> list:
+    """The folders worth looking in for a form that has moved, in order.
+
+    The saved template's own folder, the folders of last time's form and
+    spreadsheet, the folder that holds last time's output folder, then
+    Documents, Downloads and Desktop. The output folder itself is left out:
+    a filled PDF there can have the blank form's name. Blanks, repeats,
+    network paths and anything that is not a full path are left out.
+    Nothing is read from disk.
+    """
+    folders = [_folder_of(path) for path in (template_path, last_pdf, last_data, last_output_dir)]
+    folders += [f for f in home_folders() if not _is_network_path(f) and _is_full_local_path(f)]
+    kept, seen = [], set()
+    for folder in folders:
+        key = os.path.normcase(os.path.normpath(folder)) if folder else ''
+        if key and key not in seen:
+            seen.add(key)
+            kept.append(folder)
+    return kept
+
+
+def find_moved_file(old_path, folders) -> MovedFile:
+    """Look in ``folders`` for a file with the same name as ``old_path``.
+
+    Each folder's own files are read once. Sub-folders are never opened and
+    no other folder is touched, so this cannot wander over a disk, and a
+    server's path is skipped, because a server that is off can take a minute
+    to say so. The name matches whatever its case. Never raises: a
+    folder that is missing or cannot be read is skipped. Nothing is logged;
+    the caller shows the result on screen and the teacher decides.
+    """
+    if not isinstance(old_path, str):
+        return MovedFile('', ())
+    name = old_path.replace('\\', '/').rstrip('/').rsplit('/', 1)[-1].strip()
+    if not name or name.endswith(':') or '\x00' in name:
+        return MovedFile('', ())
+    wanted = name.casefold()
+    was = ''
+    if not _is_network_path(old_path):
+        try:
+            was = os.path.normcase(os.path.realpath(old_path))
+        except (OSError, ValueError):
+            pass
+
+    matches, seen = [], set()
+    for folder in folders or ():
+        if (not isinstance(folder, str) or not folder.strip() or '\x00' in folder
+                or _is_network_path(folder) or not _is_full_local_path(folder)):
+            continue
+        try:
+            key = os.path.normcase(os.path.realpath(folder))
+            if key in seen:
+                continue
+            seen.add(key)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name.casefold() != wanted or not entry.is_file():
+                        continue
+                    if os.path.normcase(os.path.realpath(entry.path)) == was:
+                        continue
+                    matches.append(os.path.join(os.path.normpath(folder), entry.name))
+        except (OSError, ValueError):
+            continue        # not there, not a folder, or not ours to read
+    return MovedFile(name, tuple(matches))
+
+
 def app_logger() -> logging.Logger:
     """The app's own logger, whether or not app.log has been opened yet.
 
