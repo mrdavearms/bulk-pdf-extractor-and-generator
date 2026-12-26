@@ -44,6 +44,7 @@ Changes since v2.19.
 - Damaged settings and template files are handled with a plain message. A damaged settings file keeps its good values, and the original is copied to `settings.json.bad`.
 - Names, numbers and other student data are kept out of `app.log`, including when the app crashes.
 - The preview's memory limit now applies to pages read from its cache.
+- Fields with one box per letter are now drawn with each letter in its own box. Before, viewers that show the stored drawing, such as macOS Preview, cut off the start of the value ("D'Brien" for "Zoë O'Brien"). The value saved in the PDF was always complete.
 
 ## [v2.15] — 2026-09-07
 

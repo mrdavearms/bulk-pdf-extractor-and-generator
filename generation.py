@@ -12,6 +12,7 @@ from datetime import datetime
 
 import pandas as pd
 from pypdf import PdfWriter
+from pypdf.generic import NameObject
 
 from combed_filler import CombedFieldFiller
 from data_loading import excel_row_number, is_blank
@@ -314,6 +315,58 @@ def unique_output_path(output_path):
     return output_path
 
 
+# Bit 25 of a text field's flags: one box per letter.
+_COMB_FLAG = 1 << 24
+
+
+def _fill_comb_fields(writer, page, values):
+    """Fill one-box-per-letter fields, drawing each letter in its own box.
+
+    pypdf does this itself, but only when the font size is set. With an
+    automatic size (0, as on the VCAA forms) it draws the value as one
+    unspaced run starting left of the field, so viewers that show the stored
+    drawing, such as macOS Preview, cut the start off (pypdf 7.4.0). So work
+    out the automatic size here and pass it in: as tall as the field allows,
+    and never wider than a box.
+    """
+    values = dict(values)
+    form_da = writer.root_object['/AcroForm'].get_object().get('/DA', '')
+    lent_max_len = []
+    for ref in page.get('/Annots') or []:
+        widget = ref.get_object()
+        name, node = [], widget
+        while node is not None:
+            if '/T' in node:
+                name.insert(0, str(node['/T']))
+            node = node['/Parent'].get_object() if '/Parent' in node else None
+        key = next((k for k in ('.'.join(name), name[-1] if name else '')
+                    if k in values), None)
+        max_len = widget.get_inherited('/MaxLen')
+        if (key is None or not max_len
+                or not int(widget.get_inherited('/Ff', 0)) & _COMB_FLAG):
+            continue
+        if '/MaxLen' not in widget:
+            # pypdf looks for the box count on the widget only, not its parent.
+            widget[NameObject('/MaxLen')] = max_len
+            lent_max_len.append(widget)
+        sizes = re.findall(r'([\d.]+)\s+Tf', str(widget.get_inherited('/DA', form_da)))
+        if sizes and float(sizes[-1]) > 0:
+            continue   # the form sets its own size
+        x0, y0, x1, y1 = (float(v) for v in widget['/Rect'])
+        width, height = abs(x1 - x0), abs(y1 - y0)
+        if page.get_inherited('/Rotate') in (90, 270):
+            width, height = height, width
+        size = max(4.0, round(min((height - 2) / 1.2, width / int(max_len)), 1))
+        if isinstance(values[key], tuple):   # shown twice on this page
+            size = min(size, values[key][2])
+            values[key] = values[key][0]
+        values[key] = (values[key], '', size)   # '' keeps the form's own font
+
+    writer.update_page_form_field_values(page, values, auto_regenerate=True)
+    for widget in lent_max_len:
+        del widget['/MaxLen']
+
+
 def _generate_single_pdf(self, ctx, row_data, output_path):
     """Generate a single PDF with combed field support.
 
@@ -450,8 +503,7 @@ def _generate_single_pdf(self, ctx, row_data, output_path):
             writer.update_page_form_field_values(
                 page, regular_values, auto_regenerate=False)
         if comb_values:
-            writer.update_page_form_field_values(
-                page, comb_values, auto_regenerate=True)
+            _fill_comb_fields(writer, page, comb_values)
         if button_values:
             # NameObject + auto_regenerate=True is the only combination that
             # actually ticks a checkbox/radio (proven 2026-06-19).
