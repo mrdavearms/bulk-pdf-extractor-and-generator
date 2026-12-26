@@ -145,7 +145,8 @@ The app makes one kind of outbound request: `updates.check_for_update()` fetches
 |---|---|---|---|
 | Fonts | Segoe UI | Helvetica Neue | resolved by `resolve_font_family()` |
 | Open a folder or file | `os.startfile` | `open` | `xdg-open` |
-| Data fallback and cache | `%LOCALAPPDATA%` | `~/Library/Caches` (cache) | `~/.cache` (cache) |
+| Data folder if Documents fails | `%LOCALAPPDATA%` | home folder | home folder |
+| Preview cache | `%LOCALAPPDATA%` | `~/Library/Caches` | `~/.cache` |
 
 Releases bundle Tk 8.6; `theme.FONT_SCALE` keeps text the same size on macOS.
 

@@ -24,7 +24,7 @@ Detail moved word for word from `CLAUDE.md` on 11 December 2026, when that file 
 | **Origin** | `https://github.com/mrdavearms/bulk-pdf-extractor-and-generator.git` |
 | **CI/CD** | GitHub Actions (`.github/workflows/release.yml`) |
 
-> GitLab remote is legacy and no longer actively maintained. Do not push to or sync with GitLab.
+> The old GitLab copy is retired and its remote was removed on 25 December 2026. Do not add it back, push to it or sync with it.
 
 ## Source Files
 
@@ -63,7 +63,7 @@ Detail moved word for word from `CLAUDE.md` on 11 December 2026, when that file 
 - **macOS modal dialogs (CRITICAL)**: the app now reports and asks inside the window. `tkinter.messagebox.*` can open BEHIND the main window on macOS — invisible but still modal — silently freezing the app. `parent=self.root` does NOT reliably fix it. For non-blocking notifications (e.g. update-check results), report inline via a status label/button, not a messagebox. Always verify a GUI dialog change live on macOS before releasing.
 - **Atomic file writes**: Template configs and settings are written to a temporary file and swapped in with `os.replace()`.
 - **Dual-tier caching**: Preview renders cached in memory (LRU) and on disk (PNG).
-- **Cross-platform scrolling**: Mousewheel handlers branch by `sys.platform` — Windows (`delta/120`), macOS (`delta`), Linux (`Button-4`/`Button-5`).
+- **Cross-platform scrolling**: `wheel_units()` in `widgets.py` branches by `sys.platform`: Windows (`delta/120`), macOS (`delta`, or `delta/120` under Tk 9), Linux (`Button-4`/`Button-5`). Tk 9 trackpads send `<TouchpadScroll>`.
 - **Backward-compatible persistence**: `from_json()` filters unknown keys so newer configs load in older versions.
 - **Field mapping**: `PDFField.excel_column` stores the explicit Excel column name per field. `TemplateConfig.field_excel_columns` persists these as `{field_name: col_name}`. Generation fills ONLY fields with an `excel_column`; an unmapped field ("-- not mapped --" / Clear All Mappings) is left blank. `_auto_map_fields()` gives every by-name match an explicit mapping when a spreadsheet loads (before validation) and after a template load, so normal flows lose nothing. Tab 2 is the UI for viewing and editing these mappings.
 - **Non-text field filling (CRITICAL)**: checkboxes/radios fill ONLY when written as a pypdf `NameObject("/OnState")` with `auto_regenerate=True` — a plain string never ticks a box. `pdf_analyzer` captures `on_states` (`widget.button_states()`) and `options` (`widget.choice_values`); `field_values.py` maps cells to values (truthy→on-state, choice validated vs options). `_generate_single_pdf` (in `generation.py`) returns a list of per-field warnings (surfaced separately from row failures); signature fields can't be auto-filled.
@@ -168,7 +168,7 @@ Excel serial date range validation: only serials 10000–2958465 are converted (
 - **Run the app from source**: `venv/bin/python pdf_generator.py` (launches the GUI on macOS from the shell).
 - **Verify GUI logic without clicking**: instantiate `BulkPDFGenerator(tk.Tk())` with `root.withdraw()`, call the handler directly, and assert widget state (`w['text']`, `w.winfo_manager()` for packed/hidden). Proves behaviour and that no modal blocks.
 - **Headless method tests**: call generation/dialog methods without the GUI via `BulkPDFGenerator.__new__(BulkPDFGenerator)` (skips `__init__`). `_generate_single_pdf` only needs the `ctx` snapshot + `format_value_tab3` (staticmethod) — no `self.*`.
-- **Don't instantiate Tk in automated tests** — headless CI (Linux) has no display. The one exception is `tests/test_startup_smoke.py`, which builds the real window and skips where Tk cannot start; it runs on the Windows/macOS CI jobs. Guard GUI logic with `inspect.getsource` structural tests (see `test_performance.py`), e.g. assert the startup update path contains no `messagebox`.
+- **Don't instantiate Tk in automated tests** — headless CI (Linux) has no display. The exceptions build a real window and skip where Tk cannot start: `tests/test_startup_smoke.py`, `test_verify_e2e.py`, `test_smoke_mode.py`, `test_s3_home.py`, `test_s5_keyboard.py` and `test_wiring_c.py`. Guard GUI logic with `inspect.getsource` structural tests (see `test_performance.py`), e.g. assert the startup update path contains no `messagebox`.
 - **Radio-button groups CAN be tested end-to-end.** `page.widgets()` yields one widget per radio *kid*, each reporting the group's field name but only its own on-state — `PDFAnalyzer._merge_widgets_by_name()` pools them into a single `PDFField` whose `on_states` holds every option (this is what makes `normalize_button_value` apply radio rather than checkbox semantics). PyMuPDF's `add_widget` cannot author a radio group, so `tests/_form_fixture.build_radio_form()` writes the PDF bytes directly.
 - **Gotcha — `test_data_fidelity.py` asserts `format_value_tab3(...)` and `data_type` sit on the SAME source line** (via `inspect.getsource`); don't split that call across lines.
 - **Reviewing a session's work**: this repo is committed+pushed to `test` continuously, so by review time `HEAD == origin/test` and `/security-review` (or any diff-vs-upstream) sees an empty diff. Review against the session's starting commit instead: `git diff <base>..HEAD`.
