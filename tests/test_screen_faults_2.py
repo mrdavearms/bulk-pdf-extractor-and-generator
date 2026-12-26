@@ -74,3 +74,39 @@ class TestOneNameForEachKindOfRow:
         assert 'record(s)' not in box and 'critical' not in box
         summary = app.summary_label_tab3.config.call_args.kwargs['text']
         assert summary.endswith('1 has a blank identifier, marked Check or Problem in the list.')
+
+
+def _mapping_app(unmatched):
+    app = make_app()
+    names = [f'Field {n}' for n in range(1, 8)]
+    app.analyzed_fields = [
+        mock.MagicMock(field_name=name, excel_column=None if i < unmatched else 'x')
+        for i, name in enumerate(names)]
+    app._notices = {}
+    return app
+
+
+class TestUnmatchedFieldsAreNamed:
+
+    def test_one_field(self):
+        app = _mapping_app(1)
+        app._say_mapping_state()
+        assert app._notices['map'][1] == (
+            "1 field has no column and will be left blank on the PDF. Not matched: "
+            "Field 1. Choose a column beside it if that is not what you want.")
+
+    def test_more_than_three(self):
+        app = _mapping_app(5)
+        app._say_mapping_state()
+        assert 'Not matched: Field 1, Field 2, Field 3 and 2 more.' in app._notices['map'][1]
+
+    @pytest.mark.parametrize('unmatched, ending', [
+        (1, "Not matched: Field 1. Choose a column for it, or leave it blank on the PDF."),
+        (2, "Not matched: Field 1, Field 2. Choose a column for them, or leave them "
+            "blank on the PDF.")])
+    def test_after_auto_map(self, unmatched, ending):
+        app = _mapping_app(unmatched)
+        app._auto_map_fields = app._mapping_edited = mock.MagicMock()
+        app.auto_map_all_tab2()
+        assert app._notices['map'][1] == (
+            f"Matched {7 - unmatched} of 7 fields to a column by name. {ending}")

@@ -3107,6 +3107,15 @@ class BulkPDFGenerator:
         self._update_mapping_status()
         self._set_mapping_buttons(enabled=True)
 
+    def _unmatched_names(self):
+        """The fields with no column: up to three names, then "and N more"."""
+        names = [elide(f.field_name, 40) for f in self.analyzed_fields
+                 if f.excel_column is None]
+        shown = ", ".join(names[:3])
+        if len(names) > 3:
+            shown += f" and {len(names) - 3} more"
+        return shown
+
     def _say_mapping_state(self):
         """Put the state of the matching in this tab's strip.
 
@@ -3127,7 +3136,8 @@ class BulkPDFGenerator:
             self._notify(
                 'map', 'info',
                 f"{unmatched} {'field has' if unmatched == 1 else 'fields have'} no column "
-                f"and will be left blank on the PDF. Choose a column beside "
+                f"and will be left blank on the PDF. Not matched: "
+                f"{self._unmatched_names()}. Choose a column beside "
                 f"{'it' if unmatched == 1 else 'them'} if that is not what you want.")
 
     def _clear_mapping_rows(self):
@@ -3211,10 +3221,12 @@ class BulkPDFGenerator:
             self._notify('map', 'success',
                          f"Matched all {total} fields to a column by name.")
         else:
+            them = 'it' if total - mapped == 1 else 'them'
             self._notify(
                 'map', 'info' if mapped else 'warning',
-                f"Matched {mapped} of {total} fields to a column by name. Choose a "
-                f"column for the other {total - mapped}, or leave them blank on the PDF.")
+                f"Matched {mapped} of {total} fields to a column by name. Not matched: "
+                f"{self._unmatched_names()}. Choose a column for {them}, or leave "
+                f"{them} blank on the PDF.")
 
     def _clear_all_mappings(self):
         """Reset all field→Excel column mappings to unset."""
