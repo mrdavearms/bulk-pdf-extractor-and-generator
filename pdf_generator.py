@@ -114,6 +114,15 @@ def _same_path(a, b) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _file_stamp(path):
+    """When a file was last saved, and its size; None if it cannot be read."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
 class BulkPDFGenerator:
     """Main application class with tabbed interface."""
 
@@ -1103,7 +1112,9 @@ class BulkPDFGenerator:
         if not (has_form and has_data):
             return
         self.notebook.select(self.tab3_page)
-        key = (self.pdf_template_path.get(), self.excel_file_path.get())
+        pdf_path, data_path = self.pdf_template_path.get(), self.excel_file_path.get()
+        # The stamp: a spreadsheet corrected in Excel since must be read again.
+        key = (pdf_path, data_path, _file_stamp(data_path))
         if self.df is not None and getattr(self, '_loaded_key', None) == key:
             self.generate_btn_tab3.focus_set()   # already loaded (the sample): nothing to read
             return
@@ -1130,7 +1141,7 @@ class BulkPDFGenerator:
         self.pdf_template_path.set(pdf_path)
         self.excel_file_path.set(data_path)
         self.load_data_tab3()
-        if self.df is None or getattr(self, '_loaded_key', None) != (pdf_path, data_path):
+        if self.df is None or (getattr(self, '_loaded_key', None) or ())[:2] != (pdf_path, data_path):
             self._say_home('warning', "The sample files were made but could not be loaded. "
                                       "The Generate PDFs tab says why.")
             return
@@ -4047,6 +4058,9 @@ class BulkPDFGenerator:
                                        "with Browse, then load again.")
                 return
 
+            # Taken before the read, so a save during it counts as a change.
+            self._reading_stamp = _file_stamp(excel_path)
+
             # Read the form's fields now if this PDF has not been analysed in
             # this session, so checkboxes, dropdowns and dates are filled as what
             # they are. Before the columns are matched below, and never for a
@@ -4112,7 +4126,7 @@ class BulkPDFGenerator:
                 loaded = data_loading.load_table(excel_path, sheet=chosen_sheet)
             self.df = loaded.df
             # Before the rows are listed: the Generate button compares with it.
-            self._loaded_key = (pdf_path, excel_path)
+            self._loaded_key = (pdf_path, excel_path, self._reading_stamp)
             self._duplicate_headers = loaded.duplicate_headers
 
             # Create lowercase mapping for field matching

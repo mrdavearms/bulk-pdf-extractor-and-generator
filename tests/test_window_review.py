@@ -5,6 +5,7 @@ Each is checked by calling the app's real methods with no window
 """
 import inspect
 import json
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +16,7 @@ import widgets
 from pdf_generator import BulkPDFGenerator
 from tests._headless import build_text_form, make_app
 from tests.test_s2_inline_messages import _app, _with_fields
-from tests.test_s4_preflight import CLEAN, _HeldThread, _loaded_app, _toggle
+from tests.test_s4_preflight import CLEAN, MIXED, _HeldThread, _loaded_app, _toggle
 
 
 class _TracedVar:
@@ -367,3 +368,38 @@ class TestSaveAfterChoosingAnotherForm:
         saved = json.loads(path.read_text())
         assert saved['pdf_path'] == str(self.other)
         assert list(saved['field_data_types']) == ['Nickname']
+
+
+# ── 8. Home step 3 after the spreadsheet was corrected ───────────────────────
+
+class TestHomeReadsAnEditedSpreadsheet:
+
+    def _app(self, tmp_path, csv_text):
+        app = _ui(_loaded_app(tmp_path, csv_text))
+        app.tab3_page = 'the Generate tab'
+        app.load_btn_tab3 = mock.MagicMock()
+        app.load_pressed_tab3 = mock.MagicMock(side_effect=app.load_data_tab3)
+        return app
+
+    def test_corrected_rows_are_used(self, tmp_path):
+        app = self._app(tmp_path, MIXED)
+        assert app._check_counts[1]
+        (tmp_path / 'students.csv').write_text(CLEAN)
+        app.home_continue()
+        assert app._check_counts == (3, 0, 0)
+        assert _generate_state(app) == 'normal'
+        assert _batches_started(app) == 1
+
+    def test_an_edit_that_keeps_the_size_is_seen(self, tmp_path):
+        app = self._app(tmp_path, CLEAN)
+        data = tmp_path / 'students.csv'
+        data.write_bytes(data.read_bytes().replace(b'Quill', b'Quilt'))
+        later = os.stat(data).st_mtime_ns + 2_000_000_000
+        os.utime(data, ns=(later, later))
+        app.home_continue()
+        assert app.df['Surname'].iloc[0] == 'Quilt-Fixture'
+
+    def test_an_unchanged_file_is_not_read_again(self, tmp_path):
+        app = self._app(tmp_path, CLEAN)
+        app.home_continue()
+        app.load_pressed_tab3.assert_not_called()
