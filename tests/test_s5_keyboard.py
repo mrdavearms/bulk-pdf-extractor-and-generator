@@ -542,7 +542,8 @@ class KeyboardWalk(unittest.TestCase):
         app.home_help_link.focus_force()
         self.root.update()
         self.press('<Return>')
-        self.assertIsNotNone(app.help_view, f"Return went to {self.focused()}")
+        self.assertIsNotNone(
+            app.help_view, f"Return went to {self.focused()}; errors {self.errors}")
         self.assertTrue(app.help_view.winfo_ismapped())
         self.press('<Escape>')
         self.assertFalse(app.help_view.winfo_ismapped())
