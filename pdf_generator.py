@@ -133,6 +133,8 @@ class BulkPDFGenerator:
     _check_counts = None         # (ready, with a problem, to check) among the rows last checked
     _checked_key = None          # the rows that check covered
     _missing_critical_rows = frozenset()   # spreadsheet rows missing a critical field
+    _status_text = None          # what the status bar last said
+    _load_line = None            # the "Loaded N rows from ..." line of the last load
     _confirming_tab3 = False     # "Generate anyway?" is showing
     _check_error_rows = frozenset()   # spreadsheet rows whose PDF would lose something
     _row_marks = {}              # {spreadsheet row: 'error_row' | 'warning_row'} for the record list
@@ -1495,10 +1497,16 @@ class BulkPDFGenerator:
             self._set_strip_tab3(kind, text)
 
     def update_status(self, message, level='info'):
-        """Update the status bar message."""
+        """Update the status bar message.
+
+        Colour is kept for what needs the teacher: amber for something to
+        check, red for something that failed. Good news is as plain as
+        information.
+        """
+        self._status_text = message
         color_map = {
             'info': COLORS['text_secondary'],
-            'success': COLORS['success'],
+            'success': COLORS['text_secondary'],
             'warning': COLORS['warning'],
             'error': COLORS['error'],
         }
@@ -3203,7 +3211,7 @@ class BulkPDFGenerator:
                          f"Matched all {total} fields to a column by name.")
         else:
             self._notify(
-                'map', 'warning',
+                'map', 'info' if mapped else 'warning',
                 f"Matched {mapped} of {total} fields to a column by name. Choose a "
                 f"column for the other {total - mapped}, or leave them blank on the PDF.")
 
@@ -3622,7 +3630,14 @@ class BulkPDFGenerator:
         kind, checked = self._check_summary_tab3()
         text = f"{loaded}. {checked}".rstrip()
         self._set_strip_tab3(kind, text)
-        self._set_status_bar(loaded, kind)
+        self._load_line = loaded
+        self._say_load_line(kind)
+
+    def _say_load_line(self, check_kind):
+        """The load line in the status bar. Rows to fix are something to
+        check, not a failed load, so it is never red."""
+        self._set_status_bar(
+            self._load_line, 'warning' if check_kind in ('warning', 'error') else 'info')
 
     @staticmethod
     def check_count_line(ready, problems, to_check):
@@ -4525,6 +4540,9 @@ class BulkPDFGenerator:
             return
         self.validate_data_tab3(selection_only=not force)
         self._apply_row_marks_tab3()
+        # The load line, if it is still up, takes the new check's colour.
+        if self._load_line and self._status_text == self._load_line:
+            self._say_load_line(self._check_summary_tab3()[0])
         # A batch on screen, running or finished, keeps the strip.
         if not self._generating and not self._results_showing:
             self._show_check_summary_tab3()

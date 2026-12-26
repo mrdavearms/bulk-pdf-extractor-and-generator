@@ -7,14 +7,17 @@ import inspect
 from unittest import mock
 
 import fitz
+import pandas as pd
+import pytest
 
 import pdf_generator
 import widgets
 from pdf_generator import BulkPDFGenerator
-from tests._headless import build_seven_field_form
+from theme import COLORS
+from tests._headless import build_seven_field_form, make_app
 from tests.test_s2_inline_messages import _app, _with_fields
 from tests.test_s3_home import _home_app
-from tests.test_s4_preflight import MIXED, _loaded_app
+from tests.test_s4_preflight import CLEAN, MIXED, _loaded_app, _toggle
 
 
 def _sample_home_app(tmp_path):
@@ -188,3 +191,54 @@ class TestConfirmStep:
     def test_the_strip_can_fill_one_of_its_buttons(self):
         source = inspect.getsource(widgets.StatusStrip.show)
         assert "if i == primary:\n                button.configure(bootstyle='primary')" in source
+
+
+def _status_app(tmp_path, csv_text):
+    """A loaded app whose status bar is a stand-in the real code writes to."""
+    app = _loaded_app(tmp_path, csv_text)
+    del app.update_status          # use the real one
+    app.status_label = mock.MagicMock()
+    return app
+
+
+def _bar(app):
+    return app.status_label.config.call_args.kwargs['fg']
+
+
+class TestStatusBarColours:
+
+    @pytest.mark.parametrize('level, colour', [
+        ('info', 'text_secondary'), ('success', 'text_secondary'),
+        ('warning', 'warning'), ('error', 'error')])
+    def test_one_colour_for_each_kind_of_news(self, level, colour):
+        app = make_app()
+        app.status_label = mock.MagicMock()
+        app.update_status('x', level)
+        assert _bar(app) == COLORS[colour]
+
+    def test_a_clean_load_is_neutral(self, tmp_path):
+        app = _status_app(tmp_path, CLEAN)
+        app._show_load_summary_tab3()
+        assert _bar(app) == COLORS['text_secondary']
+
+    def test_a_load_with_rows_to_fix_is_a_warning_not_an_error(self, tmp_path):
+        app = _status_app(tmp_path, MIXED)
+        app._show_load_summary_tab3()
+        assert _bar(app) == COLORS['warning']
+
+    def test_the_load_line_follows_a_later_check(self, tmp_path):
+        app = _status_app(tmp_path, CLEAN.replace('VIC', 'Tasmania'))
+        app._show_load_summary_tab3()
+        assert _bar(app) == COLORS['warning']
+        _toggle(app, 2)                      # the row with something to check
+        app._recheck_selection_tab3()
+        assert app.status_label.config.call_args.kwargs['text'].startswith('Loaded 3 rows')
+        assert _bar(app) == COLORS['text_secondary']
+
+    def test_some_fields_left_blank_is_information_on_the_map_tab(self, tmp_path):
+        app = _app(tmp_path)
+        _with_fields(app, tmp_path)
+        app.df = pd.DataFrame({'Surname': ['Quill-Fixture'], 'Student ID': ['00123']})
+        app._mapping_edited = mock.MagicMock()
+        app.auto_map_all_tab2()
+        assert app._notices['map'][0] == 'info'

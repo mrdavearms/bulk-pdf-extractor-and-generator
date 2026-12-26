@@ -308,7 +308,7 @@ class TestMapTab:
         app = self._mapped_app(tmp_path)
         _press(app.auto_map_all_tab2)
         assert app._notices['map'] == (
-            'warning', "Matched 2 of 7 fields to a column by name. Choose a column for "
+            'info', "Matched 2 of 7 fields to a column by name. Choose a column for "
                        "the other 5, or leave them blank on the PDF.")
 
     def test_auto_map_with_everything_matched(self, tmp_path):
