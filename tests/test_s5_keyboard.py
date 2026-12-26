@@ -537,6 +537,7 @@ class KeyboardWalk(unittest.TestCase):
 
         # Back to Home and into the help: Escape comes back again.
         app.notebook.select(app.tab0_frame)
+        self.root.update()      # the Home tab is on screen before a key is aimed at it
         # focus_force: the tab that held the keyboard has just been hidden, and
         # on macOS with Tk 8.6 a window that is not in front then drops keys.
         app.home_help_link.focus_force()
