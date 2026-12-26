@@ -196,9 +196,148 @@ def find_missing_fields(analyzed_fields, pdf_field_names) -> list:
     return missing
 
 
+def _safe_chars(val):
+    """Only the characters a file name may hold: letters, digits, space, - and _."""
+    return "".join(c for c in str(val) if c.isalnum() or c in ' -_')
+
+
 def _safe(val):
     """Sanitise a value for use in filenames."""
-    return "".join(c for c in str(val) if c.isalnum() or c in ' -_').strip()
+    return _safe_chars(val).strip()
+
+
+# ── File name pattern ────────────────────────────────────────────────────────
+# A pattern is text with placeholders in curly brackets:
+#   {Any column heading}   that row's value (case and outer spaces ignored)
+#   {form} {school} {year} the form's name, the school's name and year
+#   {row}                  the row number Excel shows
+#   {column:Heading}       a column whose heading is one of the four words above
+# Every value and every piece of the pattern's own text goes through
+# _safe_chars, so no pattern and no cell can put a path separator, a dot, a
+# colon or a control character into the name. Nothing here is ever logged:
+# a name holds what the cells hold.
+
+FIXED_PLACEHOLDERS = ('form', 'school', 'year', 'row')
+MAX_NAME_LENGTH = 120     # of the name before ".pdf"; see build_output_name
+
+_PLACEHOLDER = re.compile(r'\{([^{}]*)\}')
+_COLUMN_PREFIX = 'column:'
+# Windows refuses these as a file name, whatever follows the dot.
+_RESERVED_NAMES = frozenset(
+    ['CON', 'PRN', 'AUX', 'NUL']
+    + [f'COM{n}' for n in range(1, 10)] + [f'LPT{n}' for n in range(1, 10)])
+_PRINTED_DATE = re.compile(r'\d{2}/\d{2}/\d{4}')
+
+
+def pattern_placeholders(pattern) -> list:
+    """What is written between each pair of curly brackets, in order."""
+    return _PLACEHOLDER.findall(str(pattern or ''))
+
+
+def _placeholder_target(inner):
+    """('fixed', name), ('column', heading) or ('none', '') for one placeholder."""
+    key = inner.strip().lower()
+    if key in FIXED_PLACEHOLDERS:
+        return 'fixed', key
+    if key.startswith(_COLUMN_PREFIX):
+        key = key[len(_COLUMN_PREFIX):].strip()
+    return ('column', key) if key else ('none', '')
+
+
+def placeholder_for_column(heading) -> str:
+    """The placeholder that means this column, or '' if it cannot be written.
+
+    A column called Year, School, Form or Row needs the longer spelling,
+    because the short one already means something else.
+    """
+    heading = str(heading).strip()
+    if not heading or '{' in heading or '}' in heading:
+        return ''
+    key = heading.lower()
+    if key in FIXED_PLACEHOLDERS or key.startswith(_COLUMN_PREFIX):
+        return '{' + _COLUMN_PREFIX + heading + '}'
+    return '{' + heading + '}'
+
+
+def unknown_placeholders(pattern, columns) -> list:
+    """The placeholders that match no column heading, as typed, each once.
+
+    They are left out of the name, so the caller must say so on screen.
+    """
+    known = {str(col).strip().lower() for col in columns}
+    unknown, seen = [], set()
+    for inner in pattern_placeholders(pattern):
+        kind, key = _placeholder_target(inner)
+        if kind == 'fixed' or (kind == 'column' and key in known):
+            continue
+        if inner.strip().lower() not in seen:
+            seen.add(inner.strip().lower())
+            unknown.append('{' + inner + '}')
+    return unknown
+
+
+def _pattern_value(raw) -> str:
+    """One cell as it goes into a name."""
+    if is_blank(raw):
+        return ''
+    text = format_value_tab3(raw)
+    if _PRINTED_DATE.fullmatch(text):
+        text = text.replace('/', '-')     # 21-04-2008, not 21042008
+    return _safe(text)
+
+
+def pattern_file_name(pattern, ctx, row, idx) -> str:
+    """The file name a pattern gives one spreadsheet row. Always safe.
+
+    Ends in ".pdf", is never empty (falls back to Row_<n>), is never a name
+    Windows reserves, holds no dot, slash, colon or control character, and
+    is cut to MAX_NAME_LENGTH like the standard name. A placeholder that
+    matches nothing adds nothing; unknown_placeholders reports it.
+    """
+    excel_row = excel_row_number(idx)
+    fixed = {'form': ctx.get('template_name', ''), 'school': ctx.get('school_name', ''),
+             'year': ctx.get('school_year', ''), 'row': excel_row}
+    cells = {}
+    for col, val in row.items():
+        cells.setdefault(str(col).strip().lower(), val)
+
+    def value_of(match):
+        kind, key = _placeholder_target(match.group(1))
+        if kind == 'fixed':
+            return _safe(fixed[key])
+        return _pattern_value(cells.get(key)) if kind == 'column' else ''
+
+    pieces, last = [], 0
+    text = str(pattern or '')
+    for match in _PLACEHOLDER.finditer(text):
+        pieces.append(_safe_chars(text[last:match.start()]))
+        pieces.append(value_of(match))
+        last = match.end()
+    pieces.append(_safe_chars(text[last:]))
+
+    stem = ' '.join(''.join(pieces).split()).strip(' _-')
+    stem = stem[:MAX_NAME_LENGTH].strip(' _-')
+    fallback = f"Row_{excel_row}"
+    if not stem:
+        stem = fallback
+    elif stem.upper() in _RESERVED_NAMES:
+        stem = f"{stem}_{fallback}"
+    return f"{stem}.pdf"
+
+
+def rows_sharing_a_name(names) -> int:
+    """How many of these file names repeat an earlier one (case ignored).
+
+    Those rows still get a file of their own: unique_output_path adds a
+    number, "(1)", "(2)", to each.
+    """
+    seen, repeats = set(), 0
+    for name in names:
+        key = str(name).casefold()
+        if key in seen:
+            repeats += 1
+        seen.add(key)
+    return repeats
 
 
 # Characters Windows does not allow in a file name (and "/", which starts a
@@ -267,7 +406,9 @@ def build_output_name(ctx, row, idx, critical):
 
     Returns (name_parts, blank_critical, filename): the sanitised
     identifier values used in the name, the identifier fields this row
-    has no value for, and the file name ending in ".pdf".
+    has no value for, and the file name ending in ".pdf". With a pattern
+    in ctx['filename_pattern'] the file name comes from pattern_file_name;
+    the other two are the same either way.
     """
     row_dict = {str(col).lower(): val for col, val in row.items()}
     name_parts = []
@@ -284,6 +425,10 @@ def build_output_name(ctx, row, idx, critical):
             blank_critical.append(cf.field_name)
     if not name_parts:
         name_parts = [f"Row_{excel_row_number(idx)}"]
+
+    pattern = str(ctx.get('filename_pattern') or '').strip()
+    if pattern:
+        return name_parts, blank_critical, pattern_file_name(pattern, ctx, row, idx)
 
     # Template name + optional school info
     safe_template = _safe(ctx.get('template_name', 'Form'))
