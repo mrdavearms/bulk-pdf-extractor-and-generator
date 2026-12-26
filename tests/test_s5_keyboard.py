@@ -452,6 +452,27 @@ class KeyboardWalk(unittest.TestCase):
         self.fail(f"timed out waiting for the app: {self.app._strip_state}, "
                   f"errors {self.errors}")
 
+    def let_app_run_until(self, condition, seconds=10):
+        """Give the main loop its turn (update() alone does not) until condition."""
+        end = time.monotonic() + seconds
+        met = []
+
+        def look():
+            if condition():
+                met.append(True)
+            if met or time.monotonic() >= end:
+                self.root.quit()
+            else:
+                self.root.after(20, look)
+
+        self.root.after(20, look)
+        self.root.mainloop()
+        link = self.app.home_help_link
+        self.assertTrue(met, f"timed out; keyboard on {self.root.tk.call('focus')!r}, "
+                             f"link mapped {link.winfo_ismapped()}, on screen "
+                             f"{link.winfo_viewable()}, window {self.root.state()}, "
+                             f"tab {self.app.notebook.select()}, errors {self.errors}")
+
     def run_in_mainloop(self, script):
         """Run script inside Tk's main loop, as the app runs.
 
@@ -538,12 +559,13 @@ class KeyboardWalk(unittest.TestCase):
         # Back to Home and into the help: Escape comes back again.
         app.notebook.select(app.tab0_frame)
         app.home_help_link.focus_force()
-        # On macOS with Tk 8.6 the tab appears a moment after select(), later
-        # than one update(). Until then Tk keeps the keyboard on the tab that was
-        # hidden and a key goes there, so wait for the focus itself, not for
-        # `focus -lastfor`, which names the link too early.
-        self.wait_until(lambda: str(self.root.tk.call('focus')) == str(app.home_help_link),
-                        seconds=10)
+        # On macOS with Tk 8.6 a page inside a canvas is put on screen only when
+        # the system redraws the window. Until then Tk keeps the keyboard on the
+        # tab that was hidden, and a key goes there. So let the main loop run, as
+        # it does in use, until the link itself has the keyboard
+        # (`focus -lastfor`, which focused() reads, names the link too early).
+        self.let_app_run_until(
+            lambda: str(self.root.tk.call('focus')) == str(app.home_help_link))
         self.press('<Return>')
         self.assertIsNotNone(app.help_view, f"Return did nothing; errors {self.errors}")
         self.assertTrue(app.help_view.winfo_ismapped())
