@@ -363,3 +363,20 @@ Still open in the hook (it guards against slips only):
   (`tests/test_template_saving.py`). The stored JSON format is unchanged.
 
 Not seen on screen: the new wording has been tested only without a window.
+
+## Five screen faults fixed, 26 December 2026 (Sonnet 5.6)
+
+Defects 1, 2, 3, 5 and 9 from `screenshots/after/DESCRIPTIONS.md`:
+- The "students are invented" line on Home goes once other files are chosen.
+- A failed analysis clears the old field list, header and preview.
+- The Analyse tab's line updates however the form was read.
+- While "Generate anyway?" shows, "Go back and fix the rows" is the one filled
+  button, and the count includes rows with a critical field missing. A batch
+  with only missing critical fields still does not ask.
+- Status bar: plain for information and success, amber for something to check,
+  red for a failure. A load with rows to fix is now amber.
+
+Also: a slash in a template name becomes a dash. Tests are in
+`tests/test_screen_faults.py`. GitHub: Tests 51905454022 and Build check
+51905453935 passed. Nobody has seen these fixes on screen. Screenshots were not
+retaken.
