@@ -1277,6 +1277,12 @@ class BulkPDFGenerator:
         self.home_view.pack(fill=tk.BOTH, expand=True)
         self.home_help_link.focus_set()
 
+    @staticmethod
+    def _version_line(build_info):
+        """Version, commit and date; a local build has "dev" for two of them."""
+        commit, date, version = build_info
+        return "  ·  ".join(dict.fromkeys((version, commit, date)))
+
     def setup_tab_about(self):
         """Build the About tab with developer info and project links."""
         C = COLORS
@@ -1327,7 +1333,7 @@ class BulkPDFGenerator:
                  fg=C['text_tertiary'], bg=C['bg_surface']).pack()
         tk.Label(card, text="Dave Armstrong", font=font(13, 'bold'),
                  fg=C['text_primary'], bg=C['bg_surface']).pack(pady=(4, 4))
-        tk.Label(card, text="A Principal-developed app for educators and school leaders",
+        tk.Label(card, text="For educators and school leaders",
                  font=font(10), fg=C['text_secondary'],
                  bg=C['bg_surface']).pack(pady=(0, 16))
 
@@ -1357,8 +1363,7 @@ class BulkPDFGenerator:
                  bg=C['bg_surface'], justify=tk.CENTER).pack(pady=(0, 12))
 
         # Version — commit hash and build date baked in at build time
-        _commit, _date, _version_tag = self._build_info
-        version_str = f"{_version_tag}  ·  {_commit}  ·  {_date}"
+        version_str = self._version_line(self._build_info)
         tk.Label(card, text=version_str, font=font(10),
                  fg=C['text_tertiary'], bg=C['bg_surface']).pack(pady=(0, 8))
 
@@ -2619,7 +2624,6 @@ class BulkPDFGenerator:
                 ws_instr.column_dimensions['A'].width = 80
 
                 # ── About sheet ──
-                _commit, _date, _version_tag = self._build_info
                 ws_about = wb.create_sheet(title='About')
 
                 about_rows = [
@@ -2636,7 +2640,7 @@ class BulkPDFGenerator:
                     ('', None),
                     ('DEVELOPER', 'heading'),
                     ('Dave Armstrong', 'name'),
-                    ('A Principal-developed app for educators and school leaders', 'body'),
+                    ('For educators and school leaders', 'body'),
                     ('', None),
                     ('CONTACT', 'heading'),
                     ('Email:   Dave.Armstrong@education.vic.gov.au', 'body'),
@@ -2649,7 +2653,7 @@ class BulkPDFGenerator:
                         'body'
                     ),
                     ('', None),
-                    (f'Version: {_version_tag}  ·  {_commit}  ·  {_date}', 'muted'),
+                    (f'Version: {self._version_line(self._build_info)}', 'muted'),
                 ]
 
                 title_font   = Font(bold=True, size=18, color='1D1D1F')

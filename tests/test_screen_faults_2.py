@@ -249,3 +249,17 @@ def test_a_file_not_found_says_what_to_do():
     assert said['form'].endswith('was not found. Press the button on the right to choose it.')
     assert said['data'].endswith('was not found. Press the button on the right to choose it.')
     assert said['go'].endswith('was not found. Choose a folder on the Generate PDFs tab.')
+
+
+class TestAbout:
+
+    def test_a_local_build_says_dev_once(self):
+        line = BulkPDFGenerator._version_line
+        assert line(('dev', 'local build', 'dev')) == 'dev  ·  local build'
+        assert line(('abc1234', '26 Dec 2026', 'v3.0')) == 'v3.0  ·  abc1234  ·  26 Dec 2026'
+
+    def test_principal_developed_is_said_once_on_each_page(self):
+        source = inspect.getsource(pdf_generator)
+        assert source.count('Principal-developed') == 2     # About tab and About sheet
+        assert 'For educators and school leaders' in source
+        assert source.count('self._version_line(') == 2
