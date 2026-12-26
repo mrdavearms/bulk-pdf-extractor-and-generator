@@ -49,6 +49,9 @@ class FakeRoot:
     def protocol(self, _name, _callback):
         pass
 
+    def createcommand(self, _name, _callback):
+        pass
+
     def after(self, _delay, _callback=None, *_args):
         pass
 
