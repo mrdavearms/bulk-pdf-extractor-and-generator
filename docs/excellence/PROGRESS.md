@@ -347,3 +347,19 @@ Still open in the hook (it guards against slips only):
   tag name or mutation, can pass. So can a branch name placed in another field.
 - `gh release -R owner/repo create` was not looked at.
 - `check-tag` in release.yml has never run on GitHub: only a real tag starts it.
+
+## Three data faults fixed, 26 December 2026 (Opus 5.6)
+
+- A CSV row with more values than the headings row is refused with its row
+  number; it used to load with the last value lost (`data_loading.py`, tests in
+  `tests/test_stream_b_loading.py`). Empty extra cells still load, except where
+  a later row is wider than the first data row: pandas refuses those, as before.
+- "inf", "Infinity" and "1e999" in a Date column are reported as not a date. A
+  check that fails now says "The check could not run" and its rows read "Not
+  checked" (`tests/test_s4_preflight.py`, `tests/test_stream_b_values.py`).
+- A template is always saved inside the templates folder, under a cleaned name,
+  and never over a different template: it becomes "name (2)" and the message
+  says so. Saving the open template updates its own file
+  (`tests/test_template_saving.py`). The stored JSON format is unchanged.
+
+Not seen on screen: the new wording has been tested only without a window.
