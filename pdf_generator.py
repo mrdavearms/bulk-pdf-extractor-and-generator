@@ -963,7 +963,7 @@ class BulkPDFGenerator:
             self.home_school_card.destroy()
             self.home_school_card = None
             self._home_school_slot.configure(height=1)   # an empty frame keeps its old height
-            if hasattr(self, 'header_school'):
+            if hasattr(self, 'header_status'):   # the header has been built
                 self.header_school.pack(anchor=tk.E, before=self.header_status)
         return saved
 
