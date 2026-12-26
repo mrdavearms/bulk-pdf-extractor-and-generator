@@ -18,7 +18,6 @@ import time
 import tkinter as tk
 import traceback
 import unittest
-import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -359,8 +358,6 @@ class TestEscape:
 
 REPO = Path(__file__).resolve().parent.parent
 NO_DISPLAY = 77     # the child's exit code when Tk cannot start
-HELP_LINK_UNRESOLVED = ("UNRESOLVED on macOS with Tk 8.6: Return on the Home help link "
-                        "was not tested, the Home tab never appeared")
 
 
 def _run_in_its_own_process(case_name):
@@ -388,8 +385,6 @@ class TestKeyboardOnlyWalkThrough(unittest.TestCase):
         if result.returncode == NO_DISPLAY:
             self.skipTest("no display for Tk")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        if HELP_LINK_UNRESOLVED in result.stdout:
-            warnings.warn(HELP_LINK_UNRESOLVED)     # shown in pytest's summary
 
 
 class KeyboardWalk(unittest.TestCase):
@@ -564,18 +559,6 @@ class KeyboardWalk(unittest.TestCase):
         # wait until the link itself has the keyboard.
         reached = self.let_app_run_until(
             lambda: str(self.root.tk.call('focus')) == str(app.home_help_link))
-        if not reached and sys.platform == 'darwin' and tk.TkVersion < 9:
-            # UNRESOLVED, expected failure on macOS with Tk 8.6 only. On GitHub's
-            # Mac (Tk 8.6.18) Home is the selected tab but its contents are not
-            # put on screen, so the keyboard stays on the hidden Generate button
-            # (runs 51901804701, 51902116740, 51902537146). It is not known
-            # whether a Mac in normal use does the same. Dave must check by hand
-            # in a built app: after making PDFs, open Home, Tab to "How it works"
-            # and press Return. See docs/excellence/PROGRESS.md.
-            self.assertEqual(app.notebook.select(), str(app.tab0_frame))
-            self.assertFalse(app.home_help_link.winfo_ismapped())
-            print(HELP_LINK_UNRESOLVED)
-            return
         self.assertTrue(reached, f"the link never got the keyboard; it is on "
                                  f"{self.root.tk.call('focus')!r}, errors {self.errors}")
         self.press('<Return>')
