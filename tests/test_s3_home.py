@@ -86,7 +86,7 @@ NAMED_IN_HELP = [
     'Home', 'Analyse Form', 'Map Fields', 'Generate PDFs', 'About',
     'Try it with a sample form', 'Analyse Fields', 'Save Template',
     'Export Mapping File', 'Output folder', 'Open Output Folder',
-    'Also make one combined PDF for printing', 'Go back', 'Cancel',
+    'Also make one combined PDF for printing', 'Go back and fix the rows', 'Cancel',
 ]
 
 

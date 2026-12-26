@@ -9,10 +9,12 @@ from unittest import mock
 import fitz
 
 import pdf_generator
+import widgets
 from pdf_generator import BulkPDFGenerator
 from tests._headless import build_seven_field_form
 from tests.test_s2_inline_messages import _app, _with_fields
 from tests.test_s3_home import _home_app
+from tests.test_s4_preflight import MIXED, _loaded_app
 
 
 def _sample_home_app(tmp_path):
@@ -136,3 +138,53 @@ class TestAnalyseBanner:
     def test_loading_a_saved_template_updates_it_too(self):
         source = inspect.getsource(BulkPDFGenerator.load_template_config)
         assert 'self._say_analysed(' in source
+
+
+class TestConfirmStep:
+
+    # One row with a value cut off, one with no surname (a critical field).
+    ROWS = (MIXED.split('\n')[0] + '\n'
+            + 'Reed-Fixture,00456,01/01/2011,9,No,NSW,TOOLONG99\n'
+            + ',00789,31/12/2011,9,Yes,QLD,QQ11RR\n'
+            + 'Quill-Fixture,00123,21/04/2010,9,Yes,VIC,AB12CD\n')
+
+    def _asked(self, tmp_path):
+        app = _loaded_app(tmp_path, self.ROWS)
+        app.generate_btn_tab3.reset_mock()
+        app.start_generation_tab3()
+        return app
+
+    def test_every_problem_row_is_counted(self, tmp_path):
+        app = self._asked(tmp_path)
+        assert app._strip_state[1] == (
+            "2 rows have problems that will change what is printed. Generate anyway?")
+
+    def test_go_back_is_the_one_filled_button(self, tmp_path):
+        app = self._asked(tmp_path)
+        assert [label for label, _ in app._strip_buttons] == [
+            'Generate anyway', 'Go back and fix the rows']
+        assert app._strip_primary == 1
+        app.generate_btn_tab3.config.assert_called_with(
+            state='disabled', bootstyle='outline-primary')
+        # Clicking a row must not bring the button back while asking.
+        app.update_selection_count_tab3()
+        assert app.generate_btn_tab3.config.call_args.kwargs['state'] == 'disabled'
+
+    def test_going_back_restores_the_generate_button(self, tmp_path):
+        app = self._asked(tmp_path)
+        app.generate_btn_tab3.reset_mock()
+        dict(app._strip_buttons)['Go back and fix the rows']()
+        assert app._strip_primary is None
+        calls = [c.kwargs for c in app.generate_btn_tab3.config.call_args_list]
+        assert any(c.get('bootstyle') == 'primary' for c in calls)
+        assert calls[-1].get('state') == 'normal'
+
+    def test_the_rows_generated_are_unchanged(self, tmp_path):
+        app = self._asked(tmp_path)
+        with mock.patch.object(pdf_generator.threading, 'Thread') as thread:
+            app.generate_anyway_tab3()
+        assert len(thread.call_args.kwargs['args'][0]['selected_indices']) == 3
+
+    def test_the_strip_can_fill_one_of_its_buttons(self):
+        source = inspect.getsource(widgets.StatusStrip.show)
+        assert "if i == primary:\n                button.configure(bootstyle='primary')" in source

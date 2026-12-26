@@ -580,10 +580,11 @@ class StatusStrip(ttk.Frame):
             '<Configure>', lambda e: e.widget.configure(wraplength=max(e.width - 24, 100))
             if str(e.widget.cget('wraplength')) != str(max(e.width - 24, 100)) else None)
 
-    def show(self, kind, text, buttons=(), focus=None):
+    def show(self, kind, text, buttons=(), focus=None, primary=None):
         """Show text. buttons is a list of (label, command), drawn left to
         right at the right-hand end in the quiet outline style; focus is the
-        index of the one the keyboard should land on.
+        index of the one the keyboard should land on, and primary the index
+        of the one drawn filled, where one is.
         """
         self.kind, self.text = kind, text
         self.configure(style=STRIP_FRAME[kind])
@@ -592,9 +593,11 @@ class StatusStrip(ttk.Frame):
             button.destroy()
         self.buttons = []
         self.safe_button = None
-        for label, command in reversed(list(buttons)):
+        for i, (label, command) in reversed(list(enumerate(buttons))):
             button = ttk.Button(self, text=label, command=command,
                                 bootstyle='outline-primary')
+            if i == primary:
+                button.configure(bootstyle='primary')
             button.pack(side=tk.RIGHT, padx=(SPACE_XS, SPACE_SM), pady=SPACE_XS)
             self.buttons.insert(0, button)
         if focus is not None and self.buttons:

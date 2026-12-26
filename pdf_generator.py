@@ -132,6 +132,8 @@ class BulkPDFGenerator:
     _strip_buttons = ()          # (label, command) pairs shown in the strip for a question
     _check_counts = None         # (ready, with a problem, to check) among the rows last checked
     _checked_key = None          # the rows that check covered
+    _missing_critical_rows = frozenset()   # spreadsheet rows missing a critical field
+    _confirming_tab3 = False     # "Generate anyway?" is showing
     _check_error_rows = frozenset()   # spreadsheet rows whose PDF would lose something
     _row_marks = {}              # {spreadsheet row: 'error_row' | 'warning_row'} for the record list
     _all_row_marks = None        # the same, from the last check of every row
@@ -650,7 +652,8 @@ class BulkPDFGenerator:
     def _escape_pressed(self, _event=None):
         """Escape answers an inline question with the choice that changes nothing.
 
-        "Keep going" for the close question, "Go back" for "Generate anyway?".
+        "Keep going" for the close question, "Go back and fix the rows" for
+        "Generate anyway?".
         A dialog has its own Escape; this is only the main window's.
         """
         confirm = getattr(self, '_close_confirm', None)
@@ -3469,19 +3472,29 @@ class BulkPDFGenerator:
 
     # ── Generate tab: status strip and run display ──
 
-    def _set_strip_tab3(self, kind, text, buttons=(), focus=None):
+    def _set_strip_tab3(self, kind, text, buttons=(), focus=None, primary=None):
         """Show text in the Generate tab's status strip.
 
         kind is 'success', 'warning', 'error' or 'info' and must match what
         the words say. buttons is a list of (label, command) for a question
-        asked in the strip; any later message takes them away. The state is
-        kept on the app as well, so it can be read without a window.
+        asked in the strip; any later message takes them away. primary is the
+        button to fill: while it shows, the Generate button is switched off so
+        there is only one filled button. The state is kept on the app as
+        well, so it can be read without a window.
         """
         self._strip_state = (kind, text)
         self._strip_buttons = tuple(buttons)
+        self._strip_primary = primary
+        was_confirming, self._confirming_tab3 = self._confirming_tab3, primary is not None
+        if self._confirming_tab3:
+            self.generate_btn_tab3.config(state=tk.DISABLED, bootstyle='outline-primary')
+        elif was_confirming:
+            self.generate_btn_tab3.config(bootstyle='primary')
+            self.update_selection_count_tab3()
         if not hasattr(self, 'status_strip_tab3'):
             return   # no window (tests)
-        self.status_strip_tab3.show(kind, text, buttons, focus)
+        extra = {} if primary is None else {'primary': primary}
+        self.status_strip_tab3.show(kind, text, buttons, focus, **extra)
 
     def _set_status_bar(self, message, level='info'):
         """update_status, for code that also runs without a window."""
@@ -4225,6 +4238,7 @@ class BulkPDFGenerator:
         error_rows = {row for row, mark in marks.items() if mark == 'error_row'}
         check_rows = (set(marks) | missing_rows) - error_rows
         self._check_error_rows = frozenset(error_rows)
+        self._missing_critical_rows = frozenset(missing_rows)
         self._check_counts = (len(checked) - len(error_rows) - len(check_rows),
                               len(error_rows), len(check_rows))
         self._checked_key = frozenset(checked)
@@ -4617,7 +4631,8 @@ class BulkPDFGenerator:
             text = "Generate 1 PDF"
         else:
             text = f"Generate {selected} PDFs"
-        ready = selected > 0 and not self._generating and not self._loading
+        ready = (selected > 0 and not self._generating and not self._loading
+                 and not self._confirming_tab3)
         self.generate_btn_tab3.config(text=text, state=tk.NORMAL if ready else tk.DISABLED)
 
     def start_generation_tab3(self, confirmed=False):
@@ -4670,9 +4685,10 @@ class BulkPDFGenerator:
         # are asked once, in the strip. Never a message box.
         if not confirmed:
             self._recheck_selection_tab3()      # anything still waiting to be checked
-            problems = len(self._check_error_rows)
-            if problems:
-                self._ask_generate_anyway_tab3(problems)
+            if self._check_error_rows:
+                # Rows with a critical field missing are counted with them.
+                self._ask_generate_anyway_tab3(
+                    len(self._check_error_rows | self._missing_critical_rows))
                 return
 
         # ── Snapshot all shared state in the main thread ──
@@ -4731,7 +4747,8 @@ class BulkPDFGenerator:
         self._set_strip_tab3(
             'error', text,
             buttons=[("Generate anyway", self.generate_anyway_tab3),
-                     ("Go back", self.go_back_tab3)],
+                     ("Go back and fix the rows", self.go_back_tab3)],
+            primary=1,
             focus=1)        # the keyboard lands on the choice that writes nothing
 
     def generate_anyway_tab3(self):
@@ -4739,7 +4756,7 @@ class BulkPDFGenerator:
         self.start_generation_tab3(confirmed=True)
 
     def go_back_tab3(self):
-        """"Go back": nothing is written; the check is shown again."""
+        """"Go back and fix the rows": nothing is written; the check is shown again."""
         self._show_check_summary_tab3()
         if hasattr(self, 'validation_text_tab3') and hasattr(self.validation_text_tab3, 'focus_set'):
             self.validation_text_tab3.focus_set()

@@ -315,7 +315,7 @@ class TestGenerateAnyway:
             'error', "2 rows have problems that will change what is printed. "
                      "Generate anyway?")
         assert [label for label, _command in app._strip_buttons] == [
-            'Generate anyway', 'Go back']
+            'Generate anyway', 'Go back and fix the rows']
         assert app._generating is False
 
     def test_one_problem_is_worded_for_one(self, tmp_path):
@@ -339,7 +339,7 @@ class TestGenerateAnyway:
         app = _loaded_app(tmp_path, MIXED)
         with patched_messagebox(), self._press_generate(app):
             app.start_generation_tab3()
-            dict(app._strip_buttons)['Go back']()
+            dict(app._strip_buttons)['Go back and fix the rows']()
             assert _HeldThread.made == []
         assert app._strip_buttons == ()
         assert app._strip_state == (
