@@ -232,3 +232,20 @@ class TestEachThingSaidOnce:
             setattr(app, name, mock.MagicMock())
         app._school_card_done()
         app.header_school.pack.assert_called_once_with(anchor='e', before=app.header_status)
+
+
+def test_a_file_not_found_says_what_to_do():
+    app = make_app()
+    app._home_sample = None
+    app.home_steps = {key: {name: mock.MagicMock() for name in
+                            ('state', 'help', 'button', 'last_link', 'last_note')}
+                      for key in ('form', 'data', 'go')}
+    for parts in app.home_steps.values():
+        parts['help_text'] = ''
+    app._home_last = {key: ('/gone/Old file', False) for key in ('form', 'data', 'go')}
+    app._refresh_home()
+    said = {key: parts['last_note'].config.call_args.kwargs['text']
+            for key, parts in app.home_steps.items()}
+    assert said['form'].endswith('was not found. Press the button on the right to choose it.')
+    assert said['data'].endswith('was not found. Press the button on the right to choose it.')
+    assert said['go'].endswith('was not found. Choose a folder on the Generate PDFs tab.')

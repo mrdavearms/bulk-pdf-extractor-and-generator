@@ -1201,7 +1201,11 @@ class BulkPDFGenerator:
                 parts['last_link'].config(text=f"Use last time's {what}: {name}")
                 parts['last_link'].pack(anchor=tk.W)
             else:
-                parts['last_note'].config(text=f"Last time's {what}, {name}, was not found.")
+                # Step 3's button makes the PDFs; its folder is chosen elsewhere.
+                then = ("Choose a folder on the Generate PDFs tab." if key == 'go'
+                        else "Press the button on the right to choose it.")
+                parts['last_note'].config(
+                    text=f"Last time's {what}, {name}, was not found." f" {then}")
                 parts['last_note'].pack(fill=tk.X)
 
     # ── How it works ──
