@@ -134,6 +134,7 @@ class BulkPDFGenerator:
     _checked_key = None          # the rows that check covered
     _missing_critical_rows = frozenset()   # spreadsheet rows missing a critical field
     _status_text = None          # what the status bar last said
+    _status_tab = None           # ... and the tab that was open when it did
     _load_line = None            # the "Loaded N rows from ..." line of the last load
     _confirming_tab3 = False     # "Generate anyway?" is showing
     _check_error_rows = frozenset()   # spreadsheet rows whose PDF would lose something
@@ -647,6 +648,7 @@ class BulkPDFGenerator:
         # A click on a tab selects it; the focus ring is for the keyboard, so
         # after a click the focus moves on to the page that was opened.
         self.notebook.bind('<ButtonRelease-1>', self._tab_clicked, add='+')
+        self.notebook.bind('<<NotebookTabChanged>>', self._tab_changed, add='+')
         try:
             ttk.Notebook.enable_traversal(self.notebook)   # Ctrl+Tab between tabs
         except tk.TclError:
@@ -670,6 +672,16 @@ class BulkPDFGenerator:
             if strip is not None and strip.winfo_ismapped() and strip.dismiss():
                 return 'break'
         return None
+
+    def _tab_changed(self, _event=None):
+        """A message about another tab's action does not follow the teacher.
+
+        Work still running keeps its line.
+        """
+        if self._generating or self._loading:
+            return
+        if self._status_tab not in (None, self.notebook.select()):
+            self.update_status('Ready')
 
     def _tab_clicked(self, _event=None):
         try:
@@ -1505,6 +1517,8 @@ class BulkPDFGenerator:
         information.
         """
         self._status_text = message
+        notebook = getattr(self, 'notebook', None)
+        self._status_tab = notebook.select() if notebook is not None else None
         color_map = {
             'info': COLORS['text_secondary'],
             'success': COLORS['text_secondary'],
@@ -4090,7 +4104,8 @@ class BulkPDFGenerator:
         self._set_status_bar(f"Reading {name}...")
         if hasattr(self, 'load_btn_tab3'):
             self.load_btn_tab3.config(state=tk.DISABLED)
-        self.generate_btn_tab3.config(state=tk.DISABLED)
+        # No count from the old file while another one is read.
+        self.generate_btn_tab3.config(text="Generate PDFs", state=tk.DISABLED)
         threading.Thread(
             target=self._read_spreadsheet_tab3,
             args=(self._load_token, pdf_path, excel_path, sheet),
@@ -4119,9 +4134,8 @@ class BulkPDFGenerator:
         if hasattr(self, 'load_btn_tab3'):
             self.load_btn_tab3.config(state=tk.NORMAL)
         # Rows loaded earlier are still listed: they can be generated again.
-        if (self.df is not None and not self._generating
-                and any(item['selected'] for item in self.selected_rows.values())):
-            self.generate_btn_tab3.config(state=tk.NORMAL)
+        if self.df is not None and self.selected_rows:
+            self.update_selection_count_tab3()
 
     def _abandon_read_tab3(self, message):
         """A different file was chosen while one was being read: drop that read."""

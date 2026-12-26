@@ -110,3 +110,48 @@ class TestUnmatchedFieldsAreNamed:
         app.auto_map_all_tab2()
         assert app._notices['map'][1] == (
             f"Matched {7 - unmatched} of 7 fields to a column by name. {ending}")
+
+
+class TestStaleStatus:
+
+    def _app(self):
+        app = make_app()
+        app.status_label = mock.MagicMock()
+        app._generating = app._loading = False
+        app.notebook = mock.MagicMock()
+        app.notebook.select.return_value = 'generate'
+        app.update_status('Finished: every PDF was created', 'success')
+        return app
+
+    def test_another_tab_clears_it(self):
+        app = self._app()
+        app.notebook.select.return_value = 'analyse'
+        app._tab_changed()
+        assert app._status_text == 'Ready'
+
+    def test_it_stays_on_its_own_tab(self):
+        app = self._app()
+        app._tab_changed()
+        assert app._status_text == 'Finished: every PDF was created'
+
+    def test_work_still_running_stays(self):
+        app = self._app()
+        app._generating = True
+        app.notebook.select.return_value = 'analyse'
+        app._tab_changed()
+        assert app._status_text == 'Finished: every PDF was created'
+
+    def test_the_window_uses_it(self):
+        source = inspect.getsource(pdf_generator)
+        assert "'<<NotebookTabChanged>>', self._tab_changed" in source
+
+    def test_no_old_count_on_the_button_while_another_file_is_read(self, tmp_path):
+        app = _loaded_app(tmp_path, CLEAN)
+        app.load_btn_tab3 = mock.MagicMock()
+        with mock.patch.object(pdf_generator.threading, 'Thread'):
+            app._read_in_background_tab3('form.pdf', 'other.csv')
+        assert app.generate_btn_tab3.config.call_args.kwargs == {
+            'text': 'Generate PDFs', 'state': 'disabled'}
+        app._end_loading_tab3()             # the read came to nothing
+        assert app.generate_btn_tab3.config.call_args.kwargs == {
+            'text': 'Generate 3 PDFs', 'state': 'normal'}
