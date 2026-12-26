@@ -71,6 +71,19 @@ BLOCKED = [
     'gh api -H "Accept: a; b" repos/o/r/releases -f "tag_name=v2.20"',
     "gh api graphql -f query='mutation { createRelease(input: {}) { x } }'",
     "gh api graphql -f query='\nmutation {\n  createRef(input: {}) { x }\n}'",
+    # A tag or a query whose content is in a file the hook cannot read.
+    'gh api repos/o/r/git/refs --input ref.json',
+    'gh api graphql --input query.json',
+    'gh api graphql -F query=@query.graphql',
+    # The path and the field either side of a separator inside quotes.
+    'gh api repos/o/r/releases -H "Accept: a; b" --input body.json',
+    'gh api -H "Accept: a; b" repos/o/r/releases --input body.json',
+    # The words "-X GET" in a value, a later method, joined short options.
+    'gh api repos/o/r/releases -f body="was -X GET before"',
+    'gh api -X GET repos/o/r/releases -X POST',
+    'gh api -iX POST repos/o/r/releases',
+    # A comment ending in a backslash does not join the next line.
+    '# note \\\ngit push origin v2.20',
     # Git options before the verb: quoted values with spaces, long options.
     'git -c user.name="A B" tag v2.20',
     "git -c user.name='A B' push origin v2.20",
@@ -105,6 +118,10 @@ ALLOWED = [
     'gh api -X GET repos/o/r/releases -f per_page=5',
     'gh api --method GET repos/o/r/releases -F per_page=5',
     'gh api repos/o/r/issues -f title=x',
+    "gh api repos/o/r/releases --jq '.[] | select(.tag_name==\"v2.19\")'",
+    'gh api repos/o/r/releases | grep -f words.txt',
+    'gh api repos/o/r/releases > out.json; rm -f old.json',
+    'gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc',
     "gh api graphql -f query='{ repository(owner: 1) { releases { x } } }'",
     # Git options before the verb of ordinary commands.
     'git --no-pager log --oneline',

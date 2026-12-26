@@ -32,15 +32,57 @@ word="([^[:space:]\"'\\;&|]|\\\\\\\\.|$dquoted|'[^']*')+"
 valued="(-[cC]|--(git-dir|work-tree|namespace|super-prefix|config-env|attr-source))[[:space:]]+$word"
 option="($valued|--[a-z-]+(=$word)?|-[pP])"
 
-# Split on newlines (JSON-escaped as \n), ; & | and $( so each simple
-# command is checked on its own. A backslash at the end of a line joins it to
-# the next one.
-parts=$(printf '%s\n' "$cmd" \
-  | sed -E 's/\\\\\\n/ /g; s/\\n/;/g' \
-  | sed -E "s/(^|[^[:alnum:]_.-])git([[:space:]]+$option)+[[:space:]]+/\\1git /g" \
-  | sed -E 's/\$\(/;/g' | tr ';&|' '\n\n\n')
+# Read the quotes as the shell does: inside them, a space, a newline or ; & |
+# becomes _, so a quoted value stays in one piece and its words cannot pass for
+# options. A backslash at the end of a line joins it to the next one.
+quoted_as_one() {
+  awk '{
+    out = ""; q = ""; n = length($0)
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1); two = substr($0, i, 2)
+      if (two == "\\\"") {                      # a double quote
+        if (q == "") q = "d"; else if (q == "d") q = ""
+        out = out two; i++
+      } else if (two == "\\\\" && q != "s") {   # a backslash and what follows
+        next_two = substr($0, i + 2, 2)
+        if (next_two == "\\n") { out = out " "; i += 3 }
+        else if (substr(next_two, 1, 1) == "\\") { out = out "_"; i += 3 }
+        else { out = out "_"; i += 2 }
+      } else if (two == "\\n") {
+        out = out (q == "" ? two : "_"); i++
+      } else if (c == "\\") { out = out two; i++ }
+      else if (c == "\047" && q != "d") { q = (q == "s" ? "" : "s"); out = out c }
+      else if (q != "" && index(" ;&|", c)) out = out "_"
+      else out = out c
+    }
+    print out
+  }'
+}
 
-in_gh_api=
+# Split on newlines (JSON-escaped as \n), ; & | and $( so each simple
+# command is checked on its own.
+split() {
+  sed -E 's/\\n/;/g' \
+    | sed -E "s/(^|[^[:alnum:]_.-])git([[:space:]]+$option)+[[:space:]]+/\\1git /g" \
+    | sed -E 's/\$\(/;/g' | tr ';&|' '\n\n\n'
+}
+
+# Both readings are checked: as plain text, which also looks inside quotes, and
+# with each quoted value as one word. Either can refuse the command.
+parts=$(printf '%s\n' "$cmd" | split; printf '%s\n' "$cmd" | quoted_as_one | split)
+
+# Does this "gh api" call write? gh sends a POST as soon as a field or a body
+# is given, unless the method is named.
+api_writes() {
+  local methods
+  methods=$(printf '%s' "$1" | grep -oE -- ' (-[A-Za-z]*X|--method)[ =]?[A-Za-z]+')
+  if [ -n "$methods" ]; then
+    printf '%s\n' "$methods" | grep -qivE 'GET$'
+  else
+    printf '%s' "$1" | grep -qE -- ' (-[A-Za-z]*[fF]|--field|--raw-field|--input)'
+  fi
+}
+
 while IFS= read -r part; do
   # Patterns are anchored at the start, so words inside a commit message
   # (git commit -m "... git push ...") are not mistaken for a command.
@@ -51,27 +93,17 @@ while IFS= read -r part; do
   # sudo) is dropped.
   part=$(printf '%s' "$part" | sed -E "s/\\\\\"//g; s/[\"']//g; s/[[:space:]]+/ /g; s/^ //; s/^[(] ?//; s/^(time|command|exec|sudo) //")
   case "$part" in
-    "gh api"*) in_gh_api=yes ;;
-    "git "*|"gh "*) in_gh_api= ;;
-  esac
-  # A quoted header or query can hold a newline or ; so what follows a
-  # "gh api" is checked with it, up to the next git or gh command.
-  if [ -n "$in_gh_api" ]; then
-    case "$part" in
-      *refs/tags/v*|*createRef*)
-        block "creating a tag through the GitHub API" ;;
-      *tag_name=*|*createRelease*|*updateRelease*|*deleteRelease*)
-        block "changing a release through the GitHub API" ;;
-    esac
-  fi
-  case "$part" in
+    "gh api"*refs/tags/v*|"gh api"*createRef*)
+      block "creating a tag through the GitHub API" ;;
+    "gh api"*tag_name=[!=]*|"gh api"*createRelease*|"gh api"*updateRelease*|"gh api"*deleteRelease*)
+      block "changing a release through the GitHub API" ;;
+    "gh api"*graphql*--input*|"gh api"*graphql*=@*)
+      block "a GitHub API query in a file, which this hook cannot read" ;;
     "gh api"*/releases*)
-      # gh sends a POST as soon as a field or a body is given, unless the
-      # method is named, so only a named GET or no field at all is a read.
-      if ! printf '%s' "$part" | grep -qiE -- ' (-X|--method)[ =]?GET( |$)' \
-          && printf '%s' "$part" | grep -qE -- ' (-X|--method|-[fF]|--field|--raw-field|--input)'; then
-        block "changing a release through the GitHub API"
-      fi ;;
+      api_writes "$part" && block "changing a release through the GitHub API" ;;
+    "gh api"*/git/refs*refs/heads/*) ;;
+    "gh api"*/git/refs*)
+      api_writes "$part" && block "a GitHub API write to a ref that is not plainly a branch" ;;
   esac
   case "$part" in
     "git push"*gitlab*|"git push"*"--mirror"*)
