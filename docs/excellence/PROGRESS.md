@@ -380,3 +380,21 @@ Also: a slash in a template name becomes a dash. Tests are in
 `tests/test_screen_faults.py`. GitHub: Tests 51905454022 and Build check
 51905453935 passed. Nobody has seen these fixes on screen. Screenshots were not
 retaken.
+
+## Nine wording and state faults fixed, 26 December 2026 (Sonnet 5.6)
+
+Defects 11, 12, 15, 17, 18, 19, 21, 24 and 27 from
+`screenshots/after/DESCRIPTIONS.md`, one commit each. Tests are in
+`tests/test_screen_faults_2.py`.
+- A later message takes a stopped run's results away. There is no resume.
+- "A problem" changes what is printed; anything else is "to check".
+- The fields with no column are named (three, then "and N more").
+- The status bar returns to "Ready" on another tab, unless work is running.
+- A row left out says "No"; a failed load states how many are selected.
+- Doubled messages are shown once. The count line under Validation shows only
+  when the strip below is saying something else.
+- About: "dev" once, "Principal-developed" once on the page. The "stray mark" in
+  the GitHub link is not in the text; it looks like the pointer in the shot.
+
+Nobody has seen these on screen. Screenshots were not retaken. Layout faults
+4, 6, 7, 8, 13, 14, 16, 25 and 26 are still open.
