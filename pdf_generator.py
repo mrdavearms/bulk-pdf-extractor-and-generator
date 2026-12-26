@@ -2752,6 +2752,16 @@ class BulkPDFGenerator:
                          "Analyse Fields first.")
             return
 
+        # The fields and the PDF saved together must be the same form's.
+        chosen = self.pdf_template_path.get()
+        if self._pdf_needs_analysis(chosen):
+            self._notify('analyse', 'warning',
+                         "The template was not saved: the fields below are from "
+                         f"{os.path.basename(self._analyzed_pdf_path)}, not from "
+                         f"{os.path.basename(chosen) or 'the form chosen now'}. "
+                         "Press Analyse Fields, then save.")
+            return
+
         template_name = self.template_name_var.get()
         if not template_name:
             self._notify('analyse', 'warning',

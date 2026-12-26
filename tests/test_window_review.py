@@ -333,3 +333,37 @@ class TestTemplateWithADamagedPdf:
         assert template.read_text() == before
         saved = json.loads((template.parent / 'Camp Form.json').read_text())
         assert saved['pdf_path'] == str(good)
+
+
+# ── 7. Saving after another form is chosen but not analysed ──────────────────
+
+class TestSaveAfterChoosingAnotherForm:
+
+    def _app(self, tmp_path):
+        app = _app(tmp_path)
+        _with_fields(app, tmp_path)
+        app.template_name_var.set('Camp')
+        self.other = tmp_path / 'Other.pdf'
+        build_text_form(str(self.other), ['Nickname'])
+        with mock.patch.object(pdf_generator.filedialog, 'askopenfilename',
+                               return_value=str(self.other)):
+            app.select_pdf_tab1()
+        return app
+
+    def test_nothing_is_saved_and_the_tab_says_why(self, tmp_path):
+        app = self._app(tmp_path)
+        app.save_template_config()
+        assert list((tmp_path / 'templates').glob('*.json')) == []
+        assert app._notices['analyse'] == (
+            'warning', "The template was not saved: the fields below are from "
+                       "Camp Form.pdf, not from Other.pdf. Press Analyse Fields, then save.")
+
+    def test_once_analysed_it_saves_that_form(self, tmp_path):
+        app = _ui(self._app(tmp_path))
+        app._review_field_types = mock.MagicMock()
+        _no_preview(app.analyze_pdf_fields)
+        app.save_template_config()
+        (path,) = (tmp_path / 'templates').glob('*.json')
+        saved = json.loads(path.read_text())
+        assert saved['pdf_path'] == str(self.other)
+        assert list(saved['field_data_types']) == ['Nickname']
