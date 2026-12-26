@@ -412,7 +412,7 @@ class TestDialogs:
     def test_template_name_cannot_be_blank(self):
         dialog = _dialog(dialogs.TemplateNameDialog, name_var=Var('   '))
         dialog.on_save()
-        assert dialog.problem_text == "Enter a name for this template, then press Analyse."
+        assert dialog.problem_text == "Enter a name for this template, then press Use this name."
         dialog.destroy.assert_not_called()
         dialog.name_var.set('Camp Form')
         dialog.on_save()

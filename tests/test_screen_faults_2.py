@@ -177,3 +177,10 @@ class TestRowsLeftOut:
     def test_a_new_list_starts_with_no(self):
         source = inspect.getsource(BulkPDFGenerator.show_preview_tab3)
         assert "values = ('No', excel_row)" in source
+
+
+def test_the_name_window_button_says_what_it_does():
+    import dialogs
+    source = inspect.getsource(dialogs.TemplateNameDialog)
+    assert '"Cancel", self.on_cancel, "Use this name", self.on_save' in source
+    assert '"Analyse"' not in source

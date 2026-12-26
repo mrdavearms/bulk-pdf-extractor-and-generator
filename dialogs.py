@@ -224,14 +224,14 @@ class TemplateNameDialog(_SaysProblemsInline, tk.Toplevel):
             bg=C['bg_elevated'],
         ).pack(anchor=tk.W, pady=(SPACE_XS, SPACE_SM))
 
-        # What to fix, when Analyse is pressed with no name.
+        # What to fix, when the button is pressed with no name.
         self.problem_label = tk.Label(
             self, text="", font=font(FONT_SIZE_SMALL), fg=C['error'], bg=C['bg_elevated'],
             anchor=tk.W, justify=tk.LEFT, wraplength=_text_width(56))
         wrap_to_width(self.problem_label).pack(fill=tk.X, padx=SPACE_XL)
         self._name_entry = name_entry
 
-        _dialog_buttons(self, "Cancel", self.on_cancel, "Analyse", self.on_save)
+        _dialog_buttons(self, "Cancel", self.on_cancel, "Use this name", self.on_save)
 
         # Defer geometry + grab to avoid flushing AppKit layout queue
         def _position_and_show():
@@ -251,7 +251,7 @@ class TemplateNameDialog(_SaysProblemsInline, tk.Toplevel):
     def on_save(self):
         self.result = self.name_var.get().strip()
         if not self.result:
-            self._show_problem("Enter a name for this template, then press Analyse.")
+            self._show_problem("Enter a name for this template, then press Use this name.")
             if hasattr(self, '_name_entry'):
                 self._name_entry.focus_set()
             return
