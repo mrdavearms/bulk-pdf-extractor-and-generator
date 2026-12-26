@@ -59,25 +59,27 @@ quoted_as_one() {
   }'
 }
 
-# Split on newlines (JSON-escaped as \n), ; & | and $( so each simple
-# command is checked on its own.
+# Split on newlines (JSON-escaped as \n) and ; & | so each simple command is
+# checked on its own.
 split() {
   sed -E 's/\\n/;/g' \
     | sed -E "s/(^|[^[:alnum:]_.-])git([[:space:]]+$option)+[[:space:]]+/\\1git /g" \
-    | sed -E 's/\$\(/;/g' | tr ';&|' '\n\n\n'
+    | tr ';&|' '\n\n\n'
 }
 
-# Both readings are checked: as plain text, which also looks inside quotes, and
-# with each quoted value as one word. Either can refuse the command.
-parts=$(printf '%s\n' "$cmd" | split; printf '%s\n' "$cmd" | quoted_as_one | split)
+# Both readings are checked: as plain text, which also looks inside quotes and
+# $( ), and with each quoted value as one word, which keeps what follows a $( )
+# with the command it belongs to. Either can refuse the command.
+parts=$(printf '%s\n' "$cmd" | sed -E 's/\$\(/$(;/g' | split; printf '%s\n' "$cmd" | quoted_as_one | split)
 
 # Does this "gh api" call write? gh sends a POST as soon as a field or a body
-# is given, unless the method is named.
+# is given, unless the method is named. A method that is not plainly GET, such
+# as one in a variable, counts as a write.
 api_writes() {
   local methods
-  methods=$(printf '%s' "$1" | grep -oE -- ' (-[A-Za-z]*X|--method)[ =]?[A-Za-z]+')
+  methods=$(printf '%s' "$1" | grep -oE -- ' (-[A-Za-z]*X|--method)[ =]?[^ ]+')
   if [ -n "$methods" ]; then
-    printf '%s\n' "$methods" | grep -qivE 'GET$'
+    printf '%s\n' "$methods" | grep -qivE '([ =X]|method)GET$'
   else
     printf '%s' "$1" | grep -qE -- ' (-[A-Za-z]*[fF]|--field|--raw-field|--input)'
   fi
@@ -101,7 +103,11 @@ while IFS= read -r part; do
       block "a GitHub API query in a file, which this hook cannot read" ;;
     "gh api"*/releases*)
       api_writes "$part" && block "changing a release through the GitHub API" ;;
-    "gh api"*/git/refs*refs/heads/*) ;;
+    "gh api"*/git/refs*--input*)
+      block "a GitHub API write to a ref in a file, which this hook cannot read" ;;
+    # Cut short at a $( ): the other reading has the whole command.
+    "gh api"*/git/refs*'$(') ;;
+    "gh api"*/git/refs/heads/*|"gh api"*" ref=refs/heads/"*) ;;
     "gh api"*/git/refs*)
       api_writes "$part" && block "a GitHub API write to a ref that is not plainly a branch" ;;
   esac

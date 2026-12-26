@@ -78,6 +78,16 @@ BLOCKED = [
     # The path and the field either side of a separator inside quotes.
     'gh api repos/o/r/releases -H "Accept: a; b" --input body.json',
     'gh api -H "Accept: a; b" repos/o/r/releases --input body.json',
+    # A command substitution before the part that gives it away.
+    'gh api repos/o/r/git/refs -f sha=$(git rev-parse HEAD) -f ref=refs/tags/v2.20',
+    'gh api repos/o/r/git/refs -f sha="$(git rev-parse HEAD)" -f ref=refs/tags/v2.20',
+    'gh api graphql -f id=$(cat id.txt) -f query="mutation { createRef }"',
+    # A method in a variable cannot be read, so it counts as a write.
+    'gh api -X "$M" repos/o/r/releases',
+    'gh api --method=$M repos/o/r/releases/1',
+    # A branch name elsewhere does not excuse another ref.
+    'gh api repos/o/r/git/refs -f note=refs/heads/x -f ref=$REF',
+    'gh api repos/o/r/git/refs -f ref=refs/heads/x --input ref.json',
     # The words "-X GET" in a value, a later method, joined short options.
     'gh api repos/o/r/releases -f body="was -X GET before"',
     'gh api -X GET repos/o/r/releases -X POST',
@@ -122,6 +132,9 @@ ALLOWED = [
     'gh api repos/o/r/releases | grep -f words.txt',
     'gh api repos/o/r/releases > out.json; rm -f old.json',
     'gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc',
+    'gh api repos/o/r/git/refs -f sha=$(git rev-parse HEAD) -f ref=refs/heads/x',
+    'gh api -X PATCH repos/o/r/git/refs/heads/x -f sha=abc',
+    'gh api -XGET repos/o/r/releases -f per_page=5',
     "gh api graphql -f query='{ repository(owner: 1) { releases { x } } }'",
     # Git options before the verb of ordinary commands.
     'git --no-pager log --oneline',
