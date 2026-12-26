@@ -69,8 +69,9 @@ split() {
 
 # Both readings are checked: as plain text, which also looks inside quotes and
 # $( ), and with each quoted value as one word, which keeps what follows a $( )
-# with the command it belongs to. Either can refuse the command.
-parts=$(printf '%s\n' "$cmd" | sed -E 's/\$\(/;/g' | split; printf '%s\n' "$cmd" | quoted_as_one | split)
+# with the command it belongs to. A cut at $( leaves $_ behind, so a value that
+# came from there is not mistaken for an empty one. Either can refuse the command.
+parts=$(printf '%s\n' "$cmd" | sed -E 's/\$\(/$_;/g' | split; printf '%s\n' "$cmd" | quoted_as_one | split)
 
 # Does this "gh api" call write? gh sends a POST as soon as a field or a body
 # is given, unless the method is named. A method that is not plainly GET, such

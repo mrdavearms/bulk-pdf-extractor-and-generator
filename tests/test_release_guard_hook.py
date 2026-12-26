@@ -83,6 +83,8 @@ BLOCKED = [
     'gh api repos/o/r/git/refs -f sha="$(git rev-parse HEAD)" -f ref=refs/tags/v2.20',
     'gh api graphql -f id=$(cat id.txt) -f query="mutation { createRef }"',
     'out=$(gh api repos/o/r/git/refs -f sha=$(git rev-parse HEAD) -f ref=refs/tags/v2.20)',
+    'url=$(gh api -f tag_name=$(cat VERSION) repos/o/r/releases)',
+    'out=$(gh api repos/o/r/releases/1 -X $(echo DELETE))',
     # A method in a variable cannot be read, so it counts as a write.
     'gh api -X "$M" repos/o/r/releases',
     'gh api --method=$M repos/o/r/releases/1',
