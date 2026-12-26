@@ -82,6 +82,7 @@ BLOCKED = [
     'gh api repos/o/r/git/refs -f sha=$(git rev-parse HEAD) -f ref=refs/tags/v2.20',
     'gh api repos/o/r/git/refs -f sha="$(git rev-parse HEAD)" -f ref=refs/tags/v2.20',
     'gh api graphql -f id=$(cat id.txt) -f query="mutation { createRef }"',
+    'out=$(gh api repos/o/r/git/refs -f sha=$(git rev-parse HEAD) -f ref=refs/tags/v2.20)',
     # A method in a variable cannot be read, so it counts as a write.
     'gh api -X "$M" repos/o/r/releases',
     'gh api --method=$M repos/o/r/releases/1',
@@ -132,7 +133,6 @@ ALLOWED = [
     'gh api repos/o/r/releases | grep -f words.txt',
     'gh api repos/o/r/releases > out.json; rm -f old.json',
     'gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc',
-    'gh api repos/o/r/git/refs -f sha=$(git rev-parse HEAD) -f ref=refs/heads/x',
     'gh api -X PATCH repos/o/r/git/refs/heads/x -f sha=abc',
     'gh api -XGET repos/o/r/releases -f per_page=5',
     "gh api graphql -f query='{ repository(owner: 1) { releases { x } } }'",
