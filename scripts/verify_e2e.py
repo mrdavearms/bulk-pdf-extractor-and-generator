@@ -40,7 +40,7 @@ What it does, in a scratch folder (never ~/Documents, never samples/):
 
  11. Sixth pass: one student's code is too long for its six boxes. Generate
      must ask in the strip ("1 row has a problem that will change what is
-     printed. Generate anyway?"). "Go back" writes nothing; "Generate anyway"
+     printed. Generate anyway?"). "Go back and fix the rows" writes nothing; "Generate anyway"
      writes all four PDFs.
  12. Seventh pass, a first run: an empty data folder. The window opens on the
      Home tab with the school card inline and no window in front of it. "Not
@@ -514,14 +514,14 @@ class Run:
         self.check(c.get('asked') == "1 row has a problem that will change what is "
                                      "printed. Generate anyway?",
                    f"Generate asked first, in the strip ({c.get('asked')!r})")
-        self.check(c.get('buttons') == ['Generate anyway', 'Go back'],
+        self.check(c.get('buttons') == ['Generate anyway', 'Go back and fix the rows'],
                    f"with two worded buttons ({c.get('buttons')})")
         self.check(c.get('workers_after_asking') == 0, "nothing was started while it asked")
         text, buttons, workers, files = c.get('after_go_back', ('', ['?'], -1, -1))
         self.check(text == self.count_line and buttons == [] and workers == 0 and files == 0,
                    f"Go back wrote nothing and showed the check again "
                    f"({text!r}, buttons {buttons}, workers {workers}, files {files})")
-        self.check(c.get('asked_again') == ['Generate anyway', 'Go back'],
+        self.check(c.get('asked_again') == ['Generate anyway', 'Go back and fix the rows'],
                    "pressing Generate again asks again")
         self.check(c.get('workers_after_anyway') == 1, "Generate anyway started the batch")
         shown = app.validation_text_tab3.get('1.0', 'end')
