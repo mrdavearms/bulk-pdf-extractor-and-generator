@@ -155,3 +155,25 @@ class TestStaleStatus:
         app._end_loading_tab3()             # the read came to nothing
         assert app.generate_btn_tab3.config.call_args.kwargs == {
             'text': 'Generate 3 PDFs', 'state': 'normal'}
+
+
+class TestRowsLeftOut:
+
+    def test_an_unticked_row_says_no(self, tmp_path):
+        app = _loaded_app(tmp_path, CLEAN)
+        _toggle(app, 2)
+        included = [row['values'][0] for row in app.tree_tab3.items.values()]
+        assert included == ['No', 'Yes', 'Yes']
+        app.deselect_all_tab3()
+        assert [row['values'][0] for row in app.tree_tab3.items.values()] == ['No'] * 3
+
+    def test_a_failed_load_says_how_many_are_selected(self, tmp_path):
+        app = _loaded_app(tmp_path, CLEAN)
+        _toggle(app, 2)
+        app._load_failed_tab3("The spreadsheet could not be found.")
+        assert app._strip_state[1] == ("The spreadsheet could not be found. The rows "
+                                       "loaded earlier are still listed: 2 of 3 selected.")
+
+    def test_a_new_list_starts_with_no(self):
+        source = inspect.getsource(BulkPDFGenerator.show_preview_tab3)
+        assert "values = ('No', excel_row)" in source

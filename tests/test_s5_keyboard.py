@@ -235,7 +235,7 @@ class TestRecordListKeys:
         app.tree_tab3.focus('I002')
         assert app.toggle_focused_rows_tab3() == 'break'
         assert [r['selected'] for r in app.selected_rows.values()] == [True, False, True]
-        assert app.tree_tab3.rows['I002'][0] == ''
+        assert app.tree_tab3.rows['I002'][0] == 'No'
         app.toggle_focused_rows_tab3()
         assert [r['selected'] for r in app.selected_rows.values()] == [True, True, True]
         assert app.tree_tab3.rows['I002'][0] == 'Yes'

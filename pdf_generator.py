@@ -3646,7 +3646,11 @@ class BulkPDFGenerator:
     def _load_failed_tab3(self, message):
         """A load that changed nothing: say why, and what is still on screen."""
         if self.df is not None:
-            message += " The rows loaded earlier are still listed."
+            message += " The rows loaded earlier are still listed"
+            if self.selected_rows:
+                selected = sum(1 for item in self.selected_rows.values() if item['selected'])
+                message += f": {selected} of {len(self.selected_rows)} selected"
+            message += "."
         self._set_strip_tab3('error', message)
         self._set_status_bar("Nothing new was loaded", 'error')
 
@@ -4472,7 +4476,7 @@ class BulkPDFGenerator:
             row_tag = 'odd' if row_num % 2 else 'even'
 
             # Insert with dynamic values
-            values = ('', excel_row) + tuple(dyn_values) + (status,)
+            values = ('No', excel_row) + tuple(dyn_values) + (status,)
             item_id = self.tree_tab3.insert('', tk.END,
                 values=values,
                 tags=(row_tag, mark) if mark else (row_tag,),
@@ -4617,7 +4621,7 @@ class BulkPDFGenerator:
         for item in items:
             self.selected_rows[item]['selected'] = include
             current_values = list(self.tree_tab3.item(item, 'values'))
-            current_values[0] = 'Yes' if include else ''
+            current_values[0] = 'Yes' if include else 'No'
             self.tree_tab3.item(item, values=current_values)
         self.update_selection_count_tab3()
         self._schedule_recheck_tab3()
@@ -4664,7 +4668,7 @@ class BulkPDFGenerator:
             for item_id in self.selected_rows:
                 self.selected_rows[item_id]['selected'] = False
                 current_values = list(tree.item(item_id, 'values'))
-                current_values[0] = ''
+                current_values[0] = 'No'
                 tree.item(item_id, values=current_values)
 
         self._bulk_update_treeview(tree, _apply)
