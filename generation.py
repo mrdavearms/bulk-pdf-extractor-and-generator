@@ -8,6 +8,8 @@ some keep a ``self`` parameter: BulkPDFGenerator binds them as methods.
 import math
 import os
 import re
+import unicodedata
+from collections import namedtuple
 from datetime import datetime
 
 import pandas as pd
@@ -222,10 +224,6 @@ MAX_NAME_LENGTH = 120     # of the name before ".pdf"; see build_output_name
 
 _PLACEHOLDER = re.compile(r'\{([^{}]*)\}')
 _COLUMN_PREFIX = 'column:'
-# Windows refuses these as a file name, whatever follows the dot.
-_RESERVED_NAMES = frozenset(
-    ['CON', 'PRN', 'AUX', 'NUL']
-    + [f'COM{n}' for n in range(1, 10)] + [f'LPT{n}' for n in range(1, 10)])
 _PRINTED_DATE = re.compile(r'\d{2}/\d{2}/\d{4}')
 
 
@@ -262,7 +260,7 @@ def placeholder_for_column(heading) -> str:
 def unknown_placeholders(pattern, columns) -> list:
     """The placeholders that match no column heading, as typed, each once.
 
-    They are left out of the name, so the caller must say so on screen.
+    check_pattern refuses a pattern that has any.
     """
     known = {str(col).strip().lower() for col in columns}
     unknown, seen = [], set()
@@ -292,7 +290,7 @@ def pattern_file_name(pattern, ctx, row, idx) -> str:
     Ends in ".pdf", is never empty (falls back to Row_<n>), is never a name
     Windows reserves, holds no dot, slash, colon or control character, and
     is cut to MAX_NAME_LENGTH like the standard name. A placeholder that
-    matches nothing adds nothing; unknown_placeholders reports it.
+    matches nothing adds nothing; check_pattern refuses such a pattern first.
     """
     excel_row = excel_row_number(idx)
     fixed = {'form': ctx.get('template_name', ''), 'school': ctx.get('school_name', ''),
@@ -320,7 +318,7 @@ def pattern_file_name(pattern, ctx, row, idx) -> str:
     fallback = f"Row_{excel_row}"
     if not stem:
         stem = fallback
-    elif stem.upper() in _RESERVED_NAMES:
+    elif unicodedata.normalize('NFKC', stem).upper() in _WINDOWS_DEVICES:   # NFKC: "COM" and a raised 1 too
         stem = f"{stem}_{fallback}"
     return f"{stem}.pdf"
 
@@ -338,6 +336,38 @@ def rows_sharing_a_name(names) -> int:
             repeats += 1
         seen.add(key)
     return repeats
+
+
+# pattern: the one to use, '' for the standard names. problem: why the typed
+# one is not used: 'brackets', 'unknown' or 'same', or ''. unknown: the
+# placeholders that match no heading. repeats: rows whose name another row has.
+PatternCheck = namedtuple('PatternCheck', 'pattern problem unknown repeats')
+
+
+def check_pattern(ctx, df, indices) -> PatternCheck:
+    """Decide whether ctx['filename_pattern'] can name the PDFs of these rows.
+
+    A pattern that cannot falls back to the standard names, never to a guess:
+    a curly bracket without its partner, a placeholder that is not a heading
+    in the spreadsheet, or one name for every row. df is None before a
+    spreadsheet is loaded; only the brackets can be checked then.
+    """
+    pattern = str(ctx.get('filename_pattern') or '').strip()
+    if not pattern:
+        return PatternCheck('', '', (), 0)
+    typed = _PLACEHOLDER.sub('', pattern)
+    if '{' in typed or '}' in typed:
+        return PatternCheck('', 'brackets', (), 0)
+    if df is None:
+        return PatternCheck(pattern, '', (), 0)
+    unknown = tuple(unknown_placeholders(pattern, df.columns))
+    if unknown:
+        return PatternCheck('', 'unknown', unknown, 0)
+    names = [pattern_file_name(pattern, ctx, df.loc[idx], idx) for idx in indices]
+    repeats = rows_sharing_a_name(names)
+    if len(names) > 1 and repeats == len(names) - 1:
+        return PatternCheck('', 'same', (), 0)
+    return PatternCheck(pattern, '', (), repeats)
 
 
 # Characters Windows does not allow in a file name (and "/", which starts a

@@ -544,6 +544,23 @@ class KeyboardWalk(unittest.TestCase):
         self.press('<BackSpace>')
         self.assertEqual(app.output_dir_path.get(), '')
 
+        # The file name box: a heading added from the list, an example under
+        # it, and the whole row inside a window 1000 pixels wide.
+        def preview():
+            return app.names_preview_tab3.cget('text')
+        self.wait_until(lambda: preview().startswith('Standard name, for example: '))
+        self.assertIn('{Last Name}', app.names_combo_tab3.cget('values'))
+        right_edge = app.names_add_btn_tab3.winfo_rootx() + app.names_add_btn_tab3.winfo_width()
+        self.assertLessEqual(right_edge, self.root.winfo_rootx() + self.root.winfo_width())
+        app.names_entry_tab3.focus_set()
+        app.names_entry_tab3.insert(0, 'Camp ')
+        self.wait_until(lambda: 'gives every row the same name' in preview())
+        for placeholder in ('{row}', '{Last Name}'):
+            app.names_combo_tab3.set(placeholder)
+            app.names_add_btn_tab3.invoke()
+        self.wait_until(lambda: preview().startswith('Example: Camp 2'))
+        self.assertIs(self.focused(), app.names_entry_tab3)
+
         # Ctrl/Cmd+G from where the keyboard is: the batch runs.
         self.press(generate.sequences[0])
         self.wait_until(lambda: app._results_showing and not app._generating)
@@ -551,6 +568,8 @@ class KeyboardWalk(unittest.TestCase):
         out = os.path.join(self.data_dir.name, 'Sample', 'Completed Applications')
         made = sorted(name for name in os.listdir(out) if name.lower().endswith('.pdf'))
         self.assertEqual(len(made), 5, made)
+        self.assertTrue(all(name.startswith('Camp ') for name in made), made)
+        self.assertEqual(str(app.names_entry_tab3.cget('state')), 'normal')
 
         # Back to Home and into the help: Escape comes back again.
         app.notebook.select(app.tab0_frame)

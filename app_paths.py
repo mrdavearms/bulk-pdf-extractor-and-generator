@@ -135,27 +135,49 @@ class MovedFile(NamedTuple):
         return self.matches[0] if len(self.matches) == 1 else ''
 
 
+def _is_network_path(path) -> bool:
+    """True for a server's path (\\\\server\\share or //server/share)."""
+    return path.strip().replace('\\', '/').startswith('//')
+
+
 def _folder_of(path) -> str:
-    """The folder holding ``path``, or '' unless that is a full path here."""
+    """The folder holding ``path``, or '' unless that is a full local path."""
     if not isinstance(path, str) or not path.strip() or '\x00' in path:
         return ''
     folder = os.path.dirname(path.strip().rstrip('/\\'))
-    return folder if folder and _is_full_local_path(folder) else ''
+    if not folder or _is_network_path(folder) or not _is_full_local_path(folder):
+        return ''
+    return folder
 
 
-def moved_file_folders(current_data='', last_data='', last_output_dir='',
-                       templates_dir='') -> list:
+def home_folders() -> list:
+    """Documents, Downloads and Desktop, and OneDrive's copies of them.
+
+    A school's Windows computer often keeps Documents and Desktop inside
+    OneDrive; the ones in the home folder are then missing or empty.
+    """
+    home = os.path.expanduser('~')
+    folders = [os.path.join(home, name) for name in ('Documents', 'Downloads', 'Desktop')]
+    for variable in ('OneDriveCommercial', 'OneDrive'):
+        root = os.environ.get(variable)
+        if root:
+            folders += [os.path.join(root, name) for name in ('Documents', 'Desktop')]
+    return folders
+
+
+def moved_file_folders(template_path='', last_pdf='', last_data='',
+                       last_output_dir='') -> list:
     """The folders worth looking in for a form that has moved, in order.
 
-    The folder of the spreadsheet chosen now, the folder of last time's
-    spreadsheet, the folder that holds last time's output folder, and the
-    templates folder. Blanks, repeats and anything that is not a full path
-    on this computer are left out. Nothing is read from disk.
+    The saved template's own folder, the folders of last time's form and
+    spreadsheet, the folder that holds last time's output folder, then
+    Documents, Downloads and Desktop. The output folder itself is left out:
+    a filled PDF there can have the blank form's name. Blanks, repeats,
+    network paths and anything that is not a full path are left out.
+    Nothing is read from disk.
     """
-    folders = [_folder_of(current_data), _folder_of(last_data), _folder_of(last_output_dir)]
-    if (isinstance(templates_dir, str) and templates_dir.strip()
-            and _is_full_local_path(templates_dir.strip())):
-        folders.append(templates_dir.strip())
+    folders = [_folder_of(path) for path in (template_path, last_pdf, last_data, last_output_dir)]
+    folders += [f for f in home_folders() if not _is_network_path(f) and _is_full_local_path(f)]
     kept, seen = [], set()
     for folder in folders:
         key = os.path.normcase(os.path.normpath(folder)) if folder else ''
@@ -169,8 +191,9 @@ def find_moved_file(old_path, folders) -> MovedFile:
     """Look in ``folders`` for a file with the same name as ``old_path``.
 
     Each folder's own files are read once. Sub-folders are never opened and
-    no other folder is touched, so this cannot wander over a disk or a
-    network drive. The name matches whatever its case. Never raises: a
+    no other folder is touched, so this cannot wander over a disk, and a
+    server's path is skipped, because a server that is off can take a minute
+    to say so. The name matches whatever its case. Never raises: a
     folder that is missing or cannot be read is skipped. Nothing is logged;
     the caller shows the result on screen and the teacher decides.
     """
@@ -180,15 +203,17 @@ def find_moved_file(old_path, folders) -> MovedFile:
     if not name or name.endswith(':') or '\x00' in name:
         return MovedFile('', ())
     wanted = name.casefold()
-    try:
-        was = os.path.normcase(os.path.realpath(old_path))
-    except (OSError, ValueError):
-        was = ''
+    was = ''
+    if not _is_network_path(old_path):
+        try:
+            was = os.path.normcase(os.path.realpath(old_path))
+        except (OSError, ValueError):
+            pass
 
     matches, seen = [], set()
     for folder in folders or ():
         if (not isinstance(folder, str) or not folder.strip() or '\x00' in folder
-                or not _is_full_local_path(folder)):
+                or _is_network_path(folder) or not _is_full_local_path(folder)):
             continue
         try:
             key = os.path.normcase(os.path.realpath(folder))

@@ -15,7 +15,7 @@ import pytest
 
 import generation
 from generation import (
-    build_output_name, pattern_file_name, pattern_placeholders, placeholder_for_column,
+    build_output_name, check_pattern, pattern_file_name, pattern_placeholders, placeholder_for_column,
     rows_sharing_a_name, unknown_placeholders, unique_output_path,
 )
 from models import PDFField
@@ -245,6 +245,92 @@ class TestBuildOutputName:
         assert build_output_name(CTX, _row(surname=np.nan, first=np.nan), 4, self.CRITICAL) == (
             ['Row_6'], ['Surname', 'First_Name'],
             'Row_6_Camp Form Fixture Valley College 2026.pdf')
+
+
+class TestTheStandardNamesHaveNotChanged:
+    """No pattern gives the names version 2.19 and every build since has given."""
+
+    ROWS = [
+        (_row(), 0), (_row(first=np.nan), 1), (_row(surname=np.nan, first=np.nan), 2),
+        (_row(surname='N\u00fa\u00f1ez-Fixture', first='Mateo'), 3), (_row(surname='A' * 200), 4),
+        (_row(surname="O'Fixture/Reed", first=' ..\\Zed. '), 5), (_row(surname='CON', first='Nan'), 6),
+        (_row(surname='***', first='x'), 7),
+    ]
+
+    @staticmethod
+    def _as_before(ctx, row, idx, critical):
+        """build_output_name's file name, written out as it was at 8bbf49a."""
+        def safe(val):
+            return "".join(c for c in str(val) if c.isalnum() or c in ' -_').strip()
+        cells = {str(col).lower(): val for col, val in row.items()}
+        values = [cells.get((f.excel_column or '').lower()) for f in critical]
+        parts = [safe(str(v).strip()) for v in values
+                 if not (v is None or (isinstance(v, float) and np.isnan(v))
+                         or not str(v).strip())][:3] or [f'Row_{idx + 2}']
+        tail = [safe(ctx['template_name'])] + [
+            s for s in (safe(ctx['school_name']), safe(ctx['school_year'])) if s]
+        return f"{'_'.join(parts)}_{' '.join(tail)}"[:120].rstrip(' _-') + '.pdf'
+
+    @pytest.mark.parametrize('ctx', [
+        CTX, dict(CTX, school_name='', school_year=''), dict(CTX, template_name='F: 1/2 (b)')])
+    def test_every_row_has_the_name_it_had(self, ctx):
+        critical = [_critical(n) for n in ('Surname', 'First_Name', 'Student_ID', 'Class')]
+        for chosen in (critical, critical[:2], critical[:1], []):
+            for row, idx in self.ROWS:
+                expected = self._as_before(ctx, row, idx, chosen)
+                for pattern in ({}, {'filename_pattern': ''}, {'filename_pattern': None}):
+                    assert build_output_name(
+                        dict(ctx, **pattern), row, idx, chosen)[2] == expected
+
+    def test_two_of_them_word_for_word(self):
+        critical = [_critical('Surname'), _critical('First_Name')]
+        assert build_output_name(CTX, *self.ROWS[0], critical)[2] == \
+            'Quill-Fixture_Ada_Camp Form Fixture Valley College 2026.pdf'
+        assert build_output_name(CTX, *self.ROWS[2], critical)[2] == \
+            'Row_4_Camp Form Fixture Valley College 2026.pdf'
+
+
+class TestCheckPattern:
+
+    DF = pd.DataFrame([['Quill', 'Ada', '1', '9A', '9'], ['Reed', 'Ada', '2', '9A', '9'],
+                       ['Quill', 'Bo', '3', '9A', '9']], columns=COLUMNS, dtype=object)
+
+    def _check(self, pattern, indices=(0, 1, 2), df=DF):
+        return check_pattern(dict(CTX, filename_pattern=pattern), df, list(indices))
+
+    def test_a_good_pattern_is_used_as_typed(self):
+        assert self._check(' {Surname} {First Name} ') == ('{Surname} {First Name}', '', (), 0)
+
+    def test_an_empty_one_means_the_standard_names_and_is_no_problem(self):
+        assert self._check('') == self._check('  ') == self._check(None) == ('', '', (), 0)
+
+    def test_an_unknown_placeholder_falls_back(self):
+        assert self._check('{Surname} {Hosue}') == ('', 'unknown', ('{Hosue}',), 0)
+
+    @pytest.mark.parametrize('pattern', ['{Surname', 'Surname}', '{Surname} {First Name', '{{row}}'])
+    def test_a_bracket_without_its_partner_falls_back(self, pattern):
+        assert self._check(pattern).problem == 'brackets'
+        assert self._check(pattern, df=None).problem == 'brackets'
+
+    @pytest.mark.parametrize('pattern', ['Camp', '{form}', '{Class}', '../', '{school} {year}'])
+    def test_one_name_for_every_row_falls_back(self, pattern):
+        if pattern == '../':                    # nothing left: each row is Row_<n>
+            assert self._check(pattern) == ('../', '', (), 0)
+        else:
+            assert self._check(pattern) == ('', 'same', (), 0)
+
+    def test_one_row_cannot_share_a_name(self):
+        assert self._check('{form}', [1]) == ('{form}', '', (), 0)
+
+    def test_some_rows_sharing_a_name_is_allowed_and_counted(self):
+        assert self._check('{Surname}') == ('{Surname}', '', (), 1)
+
+    def test_headings_wait_for_a_spreadsheet(self):
+        assert self._check('{Anything}', df=None) == ('{Anything}', '', (), 0)
+
+
+def test_a_raised_digit_does_not_hide_a_reserved_name():
+    assert _name('COM\u00b9') == 'COM\u00b9_Row_2.pdf'      # Windows reserves this too
 
 
 class TestRowsSharingAName:
