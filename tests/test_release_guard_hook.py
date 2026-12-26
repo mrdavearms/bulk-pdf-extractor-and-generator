@@ -61,6 +61,30 @@ BLOCKED = [
     'time git push origin v2.20',
     '(git push origin v2.20)',
     'gh api repos/o/r/git/refs -f ref=refs/tags/v2.20 -f sha=abc',
+    # Making or changing a release through the GitHub API.
+    'gh api repos/o/r/releases -f tag_name=v2.20',
+    'gh api -X POST repos/o/r/releases --input body.json',
+    'gh api --method=POST "repos/o/r/releases"',
+    'gh api -XPATCH /repos/o/r/releases/123 -F draft=false',
+    'gh api repos/o/r/releases/123 --method delete',
+    "echo '{}' | gh api repos/o/r/releases --input -",
+    'gh api -H "Accept: a; b" repos/o/r/releases -f "tag_name=v2.20"',
+    "gh api graphql -f query='mutation { createRelease(input: {}) { x } }'",
+    "gh api graphql -f query='\nmutation {\n  createRef(input: {}) { x }\n}'",
+    # Git options before the verb: quoted values with spaces, long options.
+    'git -c user.name="A B" tag v2.20',
+    "git -c user.name='A B' push origin v2.20",
+    'git -c "user.name=A B" push origin v2.20',
+    'git -c user.name="A; B" tag v2.20',
+    r'git -c user.name="A \"B\" C" tag v2.20',
+    r'git -c user.name=A\ B tag v2.20',
+    'git --no-pager tag v2.20',
+    'git --git-dir=/x/.git push origin v2.20',
+    'git --git-dir="/x y/.git" --work-tree "/x y" push origin v2.20',
+    'git --git-dir /x/.git tag v2.20',
+    'git -p -C "/x y" --no-pager -c a.b="c d" push gitlab main',
+    'cd /x && git --no-pager push --tags',
+    'git \\\n  push origin v2.20',
 ]
 
 ALLOWED = [
@@ -73,6 +97,21 @@ ALLOWED = [
     'git log --oneline',
     'gh release view',
     'gh release list',
+    # Reading releases through the GitHub API.
+    'gh api repos/o/r/releases',
+    'gh api repos/o/r/releases/latest',
+    "gh api repos/o/r/releases --jq '.[] | .tag_name'",
+    'gh api "repos/o/r/releases?per_page=5&page=2"',
+    'gh api -X GET repos/o/r/releases -f per_page=5',
+    'gh api --method GET repos/o/r/releases -F per_page=5',
+    'gh api repos/o/r/issues -f title=x',
+    "gh api graphql -f query='{ repository(owner: 1) { releases { x } } }'",
+    # Git options before the verb of ordinary commands.
+    'git --no-pager log --oneline',
+    'git --no-pager tag -l v2*',
+    'git -c user.name="A B" push origin test',
+    'git --git-dir="/x y/.git" status',
+    'git -c user.name="A B" commit -m "docs: git --no-pager tag v2.20, createRelease"',
     # Words in a commit message are not a push.
     'git commit -m "docs: never push tags (--tags) to gitlab or git tag v2"',
 ]
