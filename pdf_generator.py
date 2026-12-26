@@ -142,6 +142,8 @@ class BulkPDFGenerator:
     # What the Analyse and Map tabs' strips last said, by tab: (kind, text).
     # Replaced, never changed in place, so apps do not share it.
     _notices = {}
+    # (form, spreadsheet) of the sample while the Home tab's line is about them.
+    _home_sample = None
     # What the last batch left beside its PDFs: the summary workbook's path,
     # the combined PDF's path, and whether a combined PDF was asked for but
     # could not be made. None until a batch has run.
@@ -1104,10 +1106,12 @@ class BulkPDFGenerator:
         self._say_home(
             'info', f"The sample form and its {len(self.df)} students are loaded. They are "
                     "invented, not real people. Press Check and create the PDFs to carry on.")
+        self._home_sample = (pdf_path, data_path)
         self.home_steps['go']['button'].focus_set()
 
     def _say_home(self, kind, text):
         """One line under the sample button."""
+        self._home_sample = None
         self._home_note = (kind, text)
         self._notices = dict(self._notices, home=(kind, text))
         strip = self.status_strip_home
@@ -1115,10 +1119,21 @@ class BulkPDFGenerator:
         if not strip.winfo_manager():
             strip.pack(fill=tk.X, pady=(SPACE_SM, 0), before=self.home_shortcuts_label)
 
+    def _drop_sample_note(self):
+        """Take "the students are invented" away once other files are chosen."""
+        chosen = (self.pdf_template_path.get(), self.excel_file_path.get())
+        if not self._home_sample or chosen == self._home_sample:
+            return
+        self._home_sample = None
+        self._home_note = ('info', '')
+        self._notices = {k: v for k, v in self._notices.items() if k != 'home'}
+        self.status_strip_home.pack_forget()
+
     def _refresh_home(self):
         """Bring the step cards up to date with the chosen files."""
         if not getattr(self, 'home_steps', None):
             return
+        self._drop_sample_note()
         has_form, has_data = self._home_ready()
         chosen = {'form': self.pdf_template_path.get().strip(),
                   'data': self.excel_file_path.get().strip()}
