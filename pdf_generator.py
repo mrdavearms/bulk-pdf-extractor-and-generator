@@ -1791,6 +1791,7 @@ class BulkPDFGenerator:
                 with PDFAnalyzer(pdf_path) as analyzer:
                     self.analyzed_fields = analyzer.analyze_fields()
                 self._analyzed_pdf_path = pdf_path
+                self._say_analysed(pdf_path)
 
                 # Restore field type overrides from the template
                 if self.current_template.field_type_overrides:
@@ -1903,6 +1904,18 @@ class BulkPDFGenerator:
         if getattr(self, '_tab2_status_label', None) is not None:
             self._refresh_tab2_mappings()
 
+    def _say_analysed(self, pdf_path, total=None):
+        """The Analyse tab's line once a form's fields have been read, however
+        they were read (the button, Home, Generate or a saved template)."""
+        total = total or len(self.analyzed_fields)
+        if not total:
+            return
+        self._notify(
+            'analyse', 'success',
+            f"Found {total} {'field' if total == 1 else 'fields'} in "
+            f"{os.path.basename(pdf_path)}. Check them below, then go to "
+            "Map Fields or Generate PDFs.")
+
     def analyze_pdf_fields(self):
         """Analyze PDF fields and detect combed fields."""
         pdf_path = self.pdf_template_path.get()
@@ -1964,11 +1977,7 @@ class BulkPDFGenerator:
             self.notebook.tab(2, state='normal')
             self._auto_map_fields()
             self._refresh_tab2_mappings()
-            self._notify(
-                'analyse', 'success',
-                f"Found {total} {'field' if total == 1 else 'fields'} in "
-                f"{os.path.basename(pdf_path)}. Check them below, then go to "
-                "Map Fields or Generate PDFs.")
+            self._say_analysed(pdf_path, total)
 
         except PDFPasswordProtected:
             self._clear_analysis()
@@ -2038,6 +2047,7 @@ class BulkPDFGenerator:
 
         # Update status bar and header
         self.update_status(f"Analysis complete: {total} fields found ({combed} combed)", 'success')
+        self._say_analysed(pdf_path)
         self.header_status.config(text=f"Template: {template_name}")
         self.status_template.config(text=f"{template_name} ({total} fields)")
 

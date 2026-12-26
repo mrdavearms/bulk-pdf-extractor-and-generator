@@ -3,10 +3,14 @@
 Each is checked through the app's real methods with no window
 (tests/_headless.py). Every name here is invented.
 """
+import inspect
 from unittest import mock
 
 import fitz
 
+import pdf_generator
+from pdf_generator import BulkPDFGenerator
+from tests._headless import build_seven_field_form
 from tests.test_s2_inline_messages import _app, _with_fields
 from tests.test_s3_home import _home_app
 
@@ -111,3 +115,24 @@ class TestFailedAnalysis:
         app._form_unusable_tab3("This PDF could not be read.", "The PDF could not be read")
         _assert_cleared(app)
         assert app._notices['analyse'] == ('error', "This PDF could not be read.")
+
+
+class TestAnalyseBanner:
+
+    def test_reading_the_form_from_home_or_generate_updates_it(self, tmp_path):
+        app = _app(tmp_path)
+        app._notices = {'analyse': ('info', 'Choose a PDF form, then press Analyse Fields.')}
+        pdf = tmp_path / 'Camp Form.pdf'
+        build_seven_field_form(str(pdf))
+        app.pdf_template_path.set(str(pdf))
+        app.generate_btn_tab3 = mock.MagicMock()
+        with mock.patch.object(pdf_generator, 'PreviewRenderer'), \
+                mock.patch.object(pdf_generator, 'VisualPreviewGenerator'):
+            assert app._analyse_for_generate(str(pdf))
+        assert app._notices['analyse'] == (
+            'success', "Found 7 fields in Camp Form.pdf. Check them below, then go to "
+                       "Map Fields or Generate PDFs.")
+
+    def test_loading_a_saved_template_updates_it_too(self):
+        source = inspect.getsource(BulkPDFGenerator.load_template_config)
+        assert 'self._say_analysed(' in source
