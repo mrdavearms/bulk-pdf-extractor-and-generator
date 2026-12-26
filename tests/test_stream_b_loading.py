@@ -93,6 +93,32 @@ class TestNaWordsStayText:
         assert list(df['Year']) == ['9', '10']
         assert list(df.index) == [0, 1]
 
+    @pytest.mark.parametrize('text, row', [
+        # Every row is one cell too wide: pandas dropped the last one silently.
+        ('Surname,Given,Student ID\r\nFixture,Ann,Marie,00123\r\nOther,Bob,Lee,00124\r\n', 2),
+        # Only the first is, or only a later one.
+        ('Surname,Given,Student ID\r\nFixture,Ann,Marie,00123\r\nOther,Bob,00124\r\n', 2),
+        ('Surname,Given,Student ID\r\nOther,Bob,00124,\r\nFixture,Ann,Marie,00123\r\n', 3),
+        # Blank lines count, and a line break inside quotes does not.
+        ('\r\nSurname,Given\r\n\r\n"Fix\nture",Ann\r\nOther,Bob,00124\r\n', 5),
+        # An empty extra cell before a full one is still a lost value.
+        ('Surname,Given\r\nFixture,Ann,,00123\r\n', 2),
+    ])
+    def test_a_row_with_more_cells_than_headings_is_refused(self, tmp_path, text, row):
+        with pytest.raises(data_loading.SpreadsheetError) as error:
+            data_loading.read_csv_table(_csv(tmp_path / 's.csv', text))
+        message = str(error.value)
+        assert message.startswith(
+            f'Row {row} of this file has more columns than the headings row.')
+        for value in ('Fixture', 'Ann', 'Marie', 'Other', 'Bob', '00123', '00124'):
+            assert value not in message
+
+    def test_an_endless_cell_is_a_plain_message(self, tmp_path):
+        """The csv module stops at 131072 characters; no error text may escape."""
+        text = 'Surname,Given\r\nFixture,' + 'x' * 140000 + '\r\n'
+        with pytest.raises(data_loading.SpreadsheetError, match='far too long'):
+            data_loading.read_csv_table(_csv(tmp_path / 's.csv', text))
+
 
 # ── B6: row numbers ──────────────────────────────────────────────────────────
 

@@ -14,6 +14,7 @@ A file that cannot be read raises SpreadsheetError, whose message is a
 plain sentence for the teacher. It never holds the file's contents.
 """
 
+import csv
 import importlib.util
 import io
 import os
@@ -155,6 +156,38 @@ def _csv_layout(path):
     return text, above, sep
 
 
+def _too_many_columns(row_number=None) -> SpreadsheetError:
+    where = f"Row {row_number} of this file" if row_number else "A row in this file"
+    return SpreadsheetError(
+        f"{where} has more columns than the headings row. Open the file "
+        f"in Excel, fix that row, save it and try again.")
+
+
+def _refuse_rows_wider_than_headings(text, above, sep):
+    """Raise SpreadsheetError if a row has a value beyond the last heading.
+
+    With index_col=False pandas drops such a value and only warns, so a comma
+    inside a name moved every later cell and lost the last one. Empty extra
+    cells (a stray comma at the end of the row) lose nothing and are allowed.
+    """
+    width = None
+    try:
+        # newline='' leaves line breaks inside quotes to the csv module.
+        for number, cells in enumerate(
+                csv.reader(io.StringIO(text, newline=''), delimiter=sep), start=1):
+            if number <= above:
+                continue
+            if width is None:
+                width = len(cells)
+            elif any(cell.strip() for cell in cells[width:]):
+                raise _too_many_columns(number)
+    except csv.Error:
+        raise SpreadsheetError(
+            "This file has a cell that is far too long to be read, often "
+            "because of a stray quotation mark. Open the file in Excel, fix "
+            "that cell, save it and try again.") from None
+
+
 def read_csv_table(path) -> pd.DataFrame:
     """Read a .csv as text cells. See the module docstring for what comes back.
 
@@ -164,6 +197,7 @@ def read_csv_table(path) -> pd.DataFrame:
     every row ends with a stray comma, which shifted every value one column.
     """
     text, above, sep = _csv_layout(path)
+    _refuse_rows_wider_than_headings(text, above, sep)
     try:
         df = pd.read_csv(io.StringIO(text), dtype=str, sep=sep, header=above,
                          skip_blank_lines=False, index_col=False, **_NA)
@@ -172,10 +206,7 @@ def read_csv_table(path) -> pd.DataFrame:
     except pd.errors.ParserError as e:
         # pandas' text names the line and the counts, never the contents.
         found = re.search(r'line (\d+)', str(e))
-        where = f"Row {found.group(1)} of this file" if found else "A row in this file"
-        raise SpreadsheetError(
-            f"{where} has more columns than the headings row. Open the file "
-            f"in Excel, fix that row, save it and try again.") from None
+        raise _too_many_columns(found.group(1) if found else None) from None
     # Lines above the headings still count towards the row Excel shows.
     df.index = range(above, above + len(df))
     _require_rows(df)
