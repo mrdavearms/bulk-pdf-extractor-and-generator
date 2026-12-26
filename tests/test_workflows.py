@@ -128,11 +128,18 @@ class TestReleaseWorkflow(unittest.TestCase):
 
     def test_only_the_release_job_can_write(self):
         jobs = self.wf["jobs"]
-        self.assertEqual(sorted(jobs), ["build-macos", "build-windows", "release"])
+        self.assertEqual(sorted(jobs),
+                         ["build-macos", "build-windows", "check-tag", "release"])
+        self.assertEqual(jobs["check-tag"]["permissions"], {"contents": "read"})
         self.assertEqual(jobs["build-windows"]["permissions"], {"contents": "read"})
         self.assertEqual(jobs["build-macos"]["permissions"], {"contents": "read"})
         self.assertEqual(jobs["release"]["permissions"], WRITE_SCOPES)
         self.assertEqual(jobs["release"]["needs"], ["build-windows", "build-macos"])
+
+    def test_nothing_is_built_until_the_tag_is_checked(self):
+        jobs = self.wf["jobs"]
+        self.assertEqual(jobs["build-windows"]["needs"], "check-tag")
+        self.assertEqual(jobs["build-macos"]["needs"], "check-tag")
 
     def test_release_step_publishes_the_same_three_files(self):
         step = next(s for _, s in _steps(self.wf) if s.get("name") == "Create GitHub Release")
