@@ -13,7 +13,7 @@ import pytest
 import pdf_generator
 import widgets
 from pdf_generator import BulkPDFGenerator
-from tests._headless import build_text_form
+from tests._headless import build_text_form, make_app
 from tests.test_s4_preflight import CLEAN, _HeldThread, _loaded_app, _toggle
 
 
@@ -233,3 +233,41 @@ class TestReturnPressesButtons:
         button.invoke.assert_not_called()
         assert bound['TButton', '<Return>'](mock.MagicMock(widget=button)) == 'break'
         button.invoke.assert_called_once_with()
+
+
+# ── 4. Quitting a Mac app during a batch ─────────────────────────────────────
+
+class TestQuitOnAMac:
+
+    def _quit_command(self, platform):
+        """The app, and what Command+Q runs (None: Tk's own, which just exits)."""
+        app = make_app()
+        app.root = mock.MagicMock()
+        app._show_close_confirm = mock.MagicMock()
+        app._close_preview_generator = mock.MagicMock()
+        with mock.patch.object(pdf_generator.sys, 'platform', platform):
+            app._ask_before_closing()
+        commands = {call.args[0]: call.args[1]
+                    for call in app.root.createcommand.call_args_list}
+        return app, commands.get('::tk::mac::Quit')
+
+    def test_during_a_batch_it_asks_first(self):
+        app, quit_app = self._quit_command('darwin')
+        app._generating = True
+        quit_app()
+        app._show_close_confirm.assert_called_once_with()
+        app.root.destroy.assert_not_called()
+
+    def test_with_nothing_running_it_closes(self):
+        app, quit_app = self._quit_command('darwin')
+        quit_app()
+        app._show_close_confirm.assert_not_called()
+        app.root.destroy.assert_called_once_with()
+
+    def test_other_computers_have_no_such_command(self):
+        app, quit_app = self._quit_command('win32')
+        assert quit_app is None
+        assert app.root.protocol.call_args.args == ('WM_DELETE_WINDOW', app.on_closing)
+
+    def test_the_app_sets_it_up_when_it_starts(self):
+        assert 'self._ask_before_closing()' in inspect.getsource(BulkPDFGenerator.__init__)

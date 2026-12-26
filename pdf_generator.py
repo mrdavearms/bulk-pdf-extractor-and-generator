@@ -234,7 +234,7 @@ class BulkPDFGenerator:
         self._closing = False
 
         # Register cleanup on close
-        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+        self._ask_before_closing()
 
         self.setup_ui()
 
@@ -297,6 +297,14 @@ class BulkPDFGenerator:
             except Exception:
                 pass
             self.preview_generator = None
+
+    def _ask_before_closing(self):
+        """Send every way of closing the app through on_closing."""
+        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+        if sys.platform == 'darwin':
+            # Command+Q, the app menu's Quit and Quit in the Dock do not
+            # close the window: left alone, Tk exits at once, mid-batch.
+            self.root.createcommand('::tk::mac::Quit', self.on_closing)
 
     def on_closing(self, confirmed=False):
         """Clean up resources before closing.
