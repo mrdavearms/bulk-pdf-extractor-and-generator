@@ -553,28 +553,27 @@ class KeyboardWalk(unittest.TestCase):
             app.show_home()
             self.assertTrue(app.home_view.winfo_ismapped())
             return
-        self.press('<Return>')
-        probe = {}
-        if app.help_view is None:
-            # Diagnosis for macOS with Tk 8.6: which keys does a Label receive?
-            link = app.home_help_link
-            seen = []
-            link.bind('<Key>', lambda e: seen.append(e.keysym), add='+')
-            for sequence in ('<Return>', '<KP_Enter>', '<space>', '<a>'):
-                link.event_generate(sequence)
-                self.root.update()
-            probe['label saw'] = list(seen)
-            probe['space opened help'] = app.help_view is not None
-            button = app.home_sample_btn
-            got = []
-            button.bind('<Key>', lambda e: got.append(e.keysym), add='+')
-            button.focus_force()
-            self.root.update()
-            for sequence in ('<Return>', '<space>'):
-                button.event_generate(sequence)
-                self.root.update()
-            probe['button saw'] = got
-            self.fail(f"Return did not open the help; probe {probe}")
+        # Diagnosis for macOS with Tk 8.6: every key, focus and window event any
+        # widget receives, in order, around one key press at a time.
+        log = []
+
+        def spy(widget):
+            widget.bindtags(('KeySpy',) + widget.bindtags())
+            for child in widget.winfo_children():
+                spy(child)
+        spy(self.root)
+        for name in ('Key', 'FocusIn', 'FocusOut', 'Activate', 'Deactivate', 'Map', 'Unmap'):
+            self.root.bind_class('KeySpy', f'<{name}>', lambda e, n=name: log.append(
+                (n, str(e.keysym) if n == 'Key' else '', str(e.widget)[-28:])))
+        for sequence in ('<Return>', '<Return>', '<KP_Enter>', '<space>'):
+            if app.help_view is not None:
+                break
+            log.append(('PRESS', sequence, str(self.root.tk.call('focus'))[-28:]))
+            self.press(sequence)
+            log.append(('AFTER', app.help_view is not None,
+                        str(self.root.tk.call('focus'))[-28:]))
+        if len([x for x in log if x[0] == 'PRESS']) > 1:
+            self.fail(f"Return did not open the help; probe {log}")
         self.assertIsNotNone(
             app.help_view,
             f"Return went to {self.focused()}; errors {self.errors}; "
