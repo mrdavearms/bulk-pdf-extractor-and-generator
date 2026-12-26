@@ -555,7 +555,13 @@ class KeyboardWalk(unittest.TestCase):
             return
         self.press('<Return>')
         self.assertIsNotNone(
-            app.help_view, f"Return went to {self.focused()}; errors {self.errors}")
+            app.help_view,
+            f"Return went to {self.focused()}; errors {self.errors}; "
+            f"Tk focus {self.root.tk.call('focus')!r}; "
+            f"link viewable {app.home_help_link.winfo_viewable()}; "
+            f"bindtags {app.home_help_link.bindtags()}; "
+            f"binding {app.home_help_link.bind('<Return>')!r}; "
+            f"grab {self.root.grab_current()}; Tk {self.root.tk.call('info', 'patchlevel')}")
         self.assertTrue(app.help_view.winfo_ismapped())
         self.press('<Escape>')
         self.assertFalse(app.help_view.winfo_ismapped())
