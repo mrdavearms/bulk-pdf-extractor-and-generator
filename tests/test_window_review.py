@@ -14,6 +14,7 @@ import pdf_generator
 import widgets
 from pdf_generator import BulkPDFGenerator
 from tests._headless import build_text_form, make_app
+from tests.test_s2_inline_messages import _app, _with_fields
 from tests.test_s4_preflight import CLEAN, _HeldThread, _loaded_app, _toggle
 
 
@@ -301,3 +302,34 @@ class TestContentIsDrawnAgain:
         frame = self._frame()
         frame.canvas.itemconfigure.side_effect = widgets.tk.TclError
         frame._redraw_content()
+
+
+# ── 6. A template whose PDF cannot be read ───────────────────────────────────
+
+class TestTemplateWithADamagedPdf:
+
+    def _loaded_over_a_good_form(self, tmp_path):
+        app = _app(tmp_path)
+        good = _with_fields(app, tmp_path)
+        app.template_name_var.set('Camp Form')
+        damaged = tmp_path / 'damaged.pdf'
+        damaged.write_text('not a PDF')
+        template = _template_file(tmp_path / 'templates', damaged, {'Nickname': 'Known as'})
+        before = template.read_text()
+        app.load_template_config(str(template))
+        assert app._notices['analyse'][0] == 'error'
+        return app, good, template, before
+
+    def test_the_form_on_screen_stays_as_it_was(self, tmp_path):
+        app, good, _template, _before = self._loaded_over_a_good_form(tmp_path)
+        assert app.current_template is None
+        assert app.pdf_template_path.get() == str(good)
+        assert app.template_name_var.get() == 'Camp Form'
+        assert 'Surname' in [f.field_name for f in app.analyzed_fields]
+
+    def test_saving_next_leaves_that_template_alone(self, tmp_path):
+        app, good, template, before = self._loaded_over_a_good_form(tmp_path)
+        app.save_template_config()
+        assert template.read_text() == before
+        saved = json.loads((template.parent / 'Camp Form.json').read_text())
+        assert saved['pdf_path'] == str(good)

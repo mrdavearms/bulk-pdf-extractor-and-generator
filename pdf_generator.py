@@ -1827,17 +1827,23 @@ class BulkPDFGenerator:
                     + " is no longer where it was. Choose the PDF with Browse on the "
                       "Analyse Form tab and press Analyse Fields.")
                 return
+            # Read the PDF before anything on screen changes. With this
+            # template open but another form's fields still in memory, Save
+            # Template would write those fields over it. Read again unless the
+            # fields on screen already describe THIS PDF, or the template's
+            # overrides would land on whatever PDF was analysed last.
+            fields = None
+            if not self.analyzed_fields or not _same_path(self._analyzed_pdf_path, pdf_path):
+                with PDFAnalyzer(pdf_path) as analyzer:
+                    fields = analyzer.analyze_fields()
+
             self.current_template = template
             self._open_template_path = filepath
             self.pdf_template_path.set(self.current_template.pdf_path)
             self.template_name_var.set(self.current_template.template_name)
 
-            # Silently re-analyze the PDF unless the fields on screen already
-            # describe THIS PDF — otherwise the template's overrides land on
-            # whatever PDF was analysed last.
-            if not self.analyzed_fields or not _same_path(self._analyzed_pdf_path, pdf_path):
-                with PDFAnalyzer(pdf_path) as analyzer:
-                    self.analyzed_fields = analyzer.analyze_fields()
+            if fields is not None:
+                self.analyzed_fields = fields
                 self._analyzed_pdf_path = pdf_path
                 self._say_analysed(pdf_path)
 
