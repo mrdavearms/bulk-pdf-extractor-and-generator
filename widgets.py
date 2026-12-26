@@ -395,6 +395,7 @@ class ScrollableFrame(ttk.Frame):
         # Browse buttons were pushed off the right edge of a 1000px window
         # with no horizontal scrollbar to reach them.
         self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.canvas.bind("<Map>", self._on_canvas_shown)
 
         self._bar_slot.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -432,6 +433,21 @@ class ScrollableFrame(ttk.Frame):
     def _on_canvas_configure(self, event):
         self._fit_content_width(event.width)
         self._fit_content_height(event.height)
+
+    def _on_canvas_shown(self, _event=None):
+        """The tab is on screen again: have the canvas draw its content.
+
+        A Tk 8.6 canvas hides its embedded window when it is hidden itself,
+        and shows it again only on a redraw. Coming back to a tab changes no
+        size, so nothing asked for one and the page could stay blank.
+        """
+        self.canvas.after_idle(self._redraw_content)
+
+    def _redraw_content(self):
+        try:    # setting any option, even to what it is, redraws the item
+            self.canvas.itemconfigure(self._window_id, anchor="nw")
+        except tk.TclError:
+            pass   # the page has gone
 
     def fill_height(self):
         """Make the content at least as tall as the visible area.

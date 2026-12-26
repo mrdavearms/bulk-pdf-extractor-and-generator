@@ -271,3 +271,33 @@ class TestQuitOnAMac:
 
     def test_the_app_sets_it_up_when_it_starts(self):
         assert 'self._ask_before_closing()' in inspect.getsource(BulkPDFGenerator.__init__)
+
+
+# ── 5. Home blank when its tab is shown again ────────────────────────────────
+
+class TestContentIsDrawnAgain:
+
+    def _frame(self):
+        """A ScrollableFrame built on stand-ins for Tk's own widgets."""
+        with mock.patch.object(widgets.ttk.Frame, '__init__', return_value=None), \
+                mock.patch.object(widgets.ttk.Frame, 'bind'), \
+                mock.patch.object(widgets.ttk, 'Scrollbar'), \
+                mock.patch.object(widgets.tk, 'Frame'), \
+                mock.patch.object(widgets.tk, 'Canvas'), \
+                mock.patch.object(widgets.ScrollableFrame, '_install_wheel_dispatcher'):
+            return widgets.ScrollableFrame(None)
+
+    def test_showing_the_page_redraws_its_content_once_idle(self):
+        frame = self._frame()
+        handlers = {call.args[0]: call.args[1] for call in frame.canvas.bind.call_args_list}
+        handlers['<Map>'](mock.MagicMock())
+        frame.canvas.itemconfigure.assert_not_called()      # not while it is being shown
+        frame.canvas.after_idle.call_args.args[0]()
+        (item,), options = frame.canvas.itemconfigure.call_args
+        assert item == frame.canvas.create_window.return_value
+        assert options, "with no option Tk only reads the settings: nothing is redrawn"
+
+    def test_a_page_closed_meanwhile_is_no_error(self):
+        frame = self._frame()
+        frame.canvas.itemconfigure.side_effect = widgets.tk.TclError
+        frame._redraw_content()
