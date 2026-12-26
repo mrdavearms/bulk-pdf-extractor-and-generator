@@ -124,6 +124,89 @@ def usable_templates_dir(configured, data_dir) -> TemplatesDir:
     return TemplatesDir(last_resort, 'temporary')
 
 
+class MovedFile(NamedTuple):
+    """What find_moved_file found."""
+    name: str       # the file name looked for, '' if there was none
+    matches: tuple  # full paths of files with that name, in the order searched
+
+    @property
+    def found(self) -> str:
+        """The one match, or '' when there is none or more than one."""
+        return self.matches[0] if len(self.matches) == 1 else ''
+
+
+def _folder_of(path) -> str:
+    """The folder holding ``path``, or '' unless that is a full path here."""
+    if not isinstance(path, str) or not path.strip() or '\x00' in path:
+        return ''
+    folder = os.path.dirname(path.strip().rstrip('/\\'))
+    return folder if folder and _is_full_local_path(folder) else ''
+
+
+def moved_file_folders(current_data='', last_data='', last_output_dir='',
+                       templates_dir='') -> list:
+    """The folders worth looking in for a form that has moved, in order.
+
+    The folder of the spreadsheet chosen now, the folder of last time's
+    spreadsheet, the folder that holds last time's output folder, and the
+    templates folder. Blanks, repeats and anything that is not a full path
+    on this computer are left out. Nothing is read from disk.
+    """
+    folders = [_folder_of(current_data), _folder_of(last_data), _folder_of(last_output_dir)]
+    if (isinstance(templates_dir, str) and templates_dir.strip()
+            and _is_full_local_path(templates_dir.strip())):
+        folders.append(templates_dir.strip())
+    kept, seen = [], set()
+    for folder in folders:
+        key = os.path.normcase(os.path.normpath(folder)) if folder else ''
+        if key and key not in seen:
+            seen.add(key)
+            kept.append(folder)
+    return kept
+
+
+def find_moved_file(old_path, folders) -> MovedFile:
+    """Look in ``folders`` for a file with the same name as ``old_path``.
+
+    Each folder's own files are read once. Sub-folders are never opened and
+    no other folder is touched, so this cannot wander over a disk or a
+    network drive. The name matches whatever its case. Never raises: a
+    folder that is missing or cannot be read is skipped. Nothing is logged;
+    the caller shows the result on screen and the teacher decides.
+    """
+    if not isinstance(old_path, str):
+        return MovedFile('', ())
+    name = old_path.replace('\\', '/').rstrip('/').rsplit('/', 1)[-1].strip()
+    if not name or name.endswith(':') or '\x00' in name:
+        return MovedFile('', ())
+    wanted = name.casefold()
+    try:
+        was = os.path.normcase(os.path.realpath(old_path))
+    except (OSError, ValueError):
+        was = ''
+
+    matches, seen = [], set()
+    for folder in folders or ():
+        if (not isinstance(folder, str) or not folder.strip() or '\x00' in folder
+                or not _is_full_local_path(folder)):
+            continue
+        try:
+            key = os.path.normcase(os.path.realpath(folder))
+            if key in seen:
+                continue
+            seen.add(key)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name.casefold() != wanted or not entry.is_file():
+                        continue
+                    if os.path.normcase(os.path.realpath(entry.path)) == was:
+                        continue
+                    matches.append(os.path.join(os.path.normpath(folder), entry.name))
+        except (OSError, ValueError):
+            continue        # not there, not a folder, or not ours to read
+    return MovedFile(name, tuple(matches))
+
+
 def app_logger() -> logging.Logger:
     """The app's own logger, whether or not app.log has been opened yet.
 
