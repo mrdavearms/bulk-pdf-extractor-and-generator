@@ -275,3 +275,30 @@ Exact next steps on resuming:
    draft pull request into `test` (not merged), write the six-part hand-over.
 
 Still open: Dependabot alert 57 (pillow, medium, no fixed version published yet).
+
+## STOPPED by Dave, 26 December 2026
+
+Dave stopped the work for two reasons: the test runs opened app windows on his
+Mac and took his keyboard, and one long Fable session was using his credit.
+
+Rules for whoever picks this up:
+- Open no app window on Dave's Mac. Do not run the full `pytest tests/`,
+  `scripts/verify_e2e.py`, the screenshot harness or the built app there.
+  Run window-free tests locally and read real-window results from GitHub.
+- Use several small sessions on cheaper models, not one long session.
+
+State at the stop:
+- The last commit holds unproven work. The full suite showed 1 failed,
+  1163 passed with these changes in place; the failing test was not identified.
+  Suspects: `tests/test_release_template.py` (release.yml gained a `check-tag`
+  job) or the new probe in `tests/test_s5_keyboard.py`.
+- macOS Tests check on GitHub still fails: Return on the Home "How it works"
+  link does nothing under Tk 8.6.18. Focus is on the link, the binding exists,
+  no grab, no error. Three fixes failed. BLOCKED; may be a real fault in the
+  released Mac app. Dave to try it by hand.
+- Reviews A (data), C (security) and the screenshot check are finished; their
+  findings are NOT fixed. Review B (window code) did not finish.
+- Stretch work (file name pattern, moved PDF) is half built on branch
+  `worktree-agent-a50c77bd9f2ca0670`, not merged, not reviewed.
+- Not done: retake `A_16c_clean_bottom.png`, formal code review, draft pull
+  request into `test`.

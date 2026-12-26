@@ -50,6 +50,17 @@ BLOCKED = [
     # Second line of a multi-line command, and a command substitution.
     'git status\ngit push origin v2.20',
     'echo $(git push gitlab main)',
+    # Ordinary slips found by the security review, 26 December 2026: quotes,
+    # extra spaces, a git option before the verb, a wrapper word, brackets,
+    # and making the tag through the GitHub API.
+    "git tag 'v2.20'",
+    'git push origin "v2.20"',
+    'git  push  origin  v2.20',
+    'git -c user.name=x tag v2.20',
+    'git -c user.name=x push origin v2.20',
+    'time git push origin v2.20',
+    '(git push origin v2.20)',
+    'gh api repos/o/r/git/refs -f ref=refs/tags/v2.20 -f sha=abc',
 ]
 
 ALLOWED = [

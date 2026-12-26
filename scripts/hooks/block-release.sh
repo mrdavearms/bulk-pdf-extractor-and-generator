@@ -30,7 +30,16 @@ while IFS= read -r part; do
   # Drop leading spaces and treat "git -C <dir> push" like "git push".
   # Patterns are anchored at the start, so words inside a commit message
   # (git commit -m "... git push ...") are not mistaken for a command.
-  part=$(printf '%s' "$part" | sed -E 's/^[[:space:]]+//; s/^git -C [^ ]+ /git /')
+  #
+  # Ordinary slips are flattened first so they cannot hide a release command:
+  # quotes are removed ("v2.20" and 'v2.20' read as v2.20), runs of spaces
+  # become one, a leading bracket or wrapper word (time, command, exec, sudo)
+  # is dropped, and "git -c key=value" options are dropped like "git -C".
+  part=$(printf '%s' "$part" | sed -E "s/\\\\\"//g; s/[\"']//g; s/[[:space:]]+/ /g; s/^ //; s/^[(] ?//; s/^(time|command|exec|sudo) //; s/^git( -[cC] [^ ]+)+ /git /")
+  case "$part" in
+    "gh api"*refs/tags/v*)
+      block "creating a v* tag through the GitHub API" ;;
+  esac
   case "$part" in
     "git push"*gitlab*|"git push"*"--mirror"*)
       block "push to the gitlab remote or a mirror push" ;;

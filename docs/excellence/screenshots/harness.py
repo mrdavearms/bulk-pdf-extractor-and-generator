@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-REPO = Path('/Users/davidarmstrong/Antigravity/VCAA_PDF_App')
+REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 os.chdir(HERE)
 

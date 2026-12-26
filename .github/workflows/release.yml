@@ -23,8 +23,41 @@ permissions:
   contents: read
 
 jobs:
+  # ── Is this tag really a release? ───────────────────────────
+  # Any tag starting with "v" starts this workflow, and a v* tag cannot be
+  # deleted afterwards. So nothing is built or published unless the tag looks
+  # like a version number (v2.20, v2.20.1) and its commit is already on main.
+  check-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Refuse a tag that is not a version number on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+){1,3}(-(alpha|beta|rc)[A-Za-z0-9.]*)?$'; then
+            echo "::error::Tag '$TAG' is not a version number such as v2.20 or v2.20-beta. Nothing was built or published."
+            exit 1
+          fi
+          git fetch --no-tags origin main test
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Tag $TAG is a version number and its commit is on main."
+          elif printf '%s' "$TAG" | grep -Eq -- '-(alpha|beta|rc)' \
+              && git merge-base --is-ancestor "$GITHUB_SHA" origin/test; then
+            echo "Tag $TAG is a pre-release and its commit is on test."
+          else
+            echo "::error::Tag '$TAG' points at a commit that is not on main (a -alpha, -beta or -rc tag may be on test). Merge first, then tag that commit. Nothing was built or published."
+            exit 1
+          fi
+
   # ── Windows .exe build ──────────────────────────────────────
   build-windows:
+    needs: check-tag
     runs-on: windows-latest
     permissions:
       contents: read
@@ -69,6 +102,7 @@ jobs:
 
   # ── macOS .app build ────────────────────────────────────────
   build-macos:
+    needs: check-tag
     runs-on: macos-latest
     permissions:
       contents: read

@@ -554,6 +554,27 @@ class KeyboardWalk(unittest.TestCase):
             self.assertTrue(app.home_view.winfo_ismapped())
             return
         self.press('<Return>')
+        probe = {}
+        if app.help_view is None:
+            # Diagnosis for macOS with Tk 8.6: which keys does a Label receive?
+            link = app.home_help_link
+            seen = []
+            link.bind('<Key>', lambda e: seen.append(e.keysym), add='+')
+            for sequence in ('<Return>', '<KP_Enter>', '<space>', '<a>'):
+                link.event_generate(sequence)
+                self.root.update()
+            probe['label saw'] = list(seen)
+            probe['space opened help'] = app.help_view is not None
+            button = app.home_sample_btn
+            got = []
+            button.bind('<Key>', lambda e: got.append(e.keysym), add='+')
+            button.focus_force()
+            self.root.update()
+            for sequence in ('<Return>', '<space>'):
+                button.event_generate(sequence)
+                self.root.update()
+            probe['button saw'] = got
+            self.fail(f"Return did not open the help; probe {probe}")
         self.assertIsNotNone(
             app.help_view,
             f"Return went to {self.focused()}; errors {self.errors}; "
