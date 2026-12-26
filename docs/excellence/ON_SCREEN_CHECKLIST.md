@@ -115,9 +115,10 @@ You need three files of your own making, with invented students only:
     button works.
 34. Repeat steps 18 and 21.
 
-## Part G. Only if you merge pull request 39 (file names, moved form)
+## Part G. File names and a moved form
 
-This feature is not in the build above. These steps apply after it is merged.
+This feature was merged into `excellence` after the build linked above. Use a
+build made from commit `868af81` or later.
 
 35. On the Generate tab, the "File names" row fits and reads clearly.
 36. Pick `{Last Name}` in the list and press "Add to name". The example line

@@ -2,7 +2,7 @@
 
 All notable changes to Bulk PDF Generator are documented here.
 
-## [Unreleased]
+## [v2.20] — 2026-12-26
 
 Changes since v2.19.
 
@@ -47,6 +47,14 @@ Changes since v2.19.
 - Names, numbers and other student data are kept out of `app.log`, including when the app crashes.
 - The preview's memory limit now applies to pages read from its cache.
 - Fields with one box per letter are now drawn with each letter in its own box. Before, viewers that show the stored drawing, such as macOS Preview, cut off the start of the value ("D'Brien" for "Zoë O'Brien"). The value saved in the PDF was always complete.
+- Choosing a different spreadsheet now switches Generate off until it is loaded. Before, Generate could make PDFs from the spreadsheet loaded earlier.
+- Loading a saved template or analysing another form now checks the rows again.
+- A CSV row with a value beyond the last heading is refused with a message naming the row. Before, a value could be lost without warning.
+- Saving a template under a name another template uses now saves "name (2)". A "/" in a name becomes "-".
+- A cell holding "inf" in a date column no longer empties the check before generating.
+- On a Mac, Command+Q while PDFs are being made now asks before stopping.
+- On Windows, Return presses the focused button while Num Lock is on.
+- The Home page no longer stays blank when its tab is shown again (Tk 8.6 on a Mac).
 
 ## [v2.15] — 2026-09-07
 
