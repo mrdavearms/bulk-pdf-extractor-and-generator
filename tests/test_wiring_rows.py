@@ -75,7 +75,7 @@ class TestRowNumbersMatchExcel:
 
     def test_validation_names_the_same_row(self, tmp_path):
         app = _loaded_app(tmp_path)
-        assert '• Row 4: Missing Surname' in app.validation_text_tab3.text
+        assert '• Row 4: blank Surname' in app.validation_text_tab3.text
 
     def test_file_name_results_line_and_log_name_the_same_row(self, tmp_path):
         app = _loaded_app(tmp_path)

@@ -4233,7 +4233,7 @@ class BulkPDFGenerator:
                     first_val = row_dict.get(first_col, '')
                     if first_val and not pd.isna(first_val) and str(first_val).strip():
                         row_label = str(first_val).strip()
-                warnings.append(f"• {row_label}: Missing {', '.join(row_warnings)}")
+                warnings.append(f"• {row_label}: blank {', '.join(row_warnings)}")
 
         # The check before generating, for the same rows. Every row is
         # checked too when only some are selected, so an unticked row keeps
@@ -4285,7 +4285,9 @@ class BulkPDFGenerator:
                 tk.END, ("\n" if n else "") + finding.message, 'problem')
         if warnings:
             warning_text = "\n" if problems_listed else ""
-            warning_text += f"{len(warnings)} record(s) have missing critical fields:\n"
+            warning_text += ("To check: 1 row has a blank identifier:\n"
+                             if len(warnings) == 1 else
+                             f"To check: {len(warnings)} rows have a blank identifier:\n")
             warning_text += "\n".join(warnings[:10])
             if len(warnings) > 10:
                 warning_text += f"\n... and {len(warnings) - 10} more, listed below"
@@ -4460,7 +4462,7 @@ class BulkPDFGenerator:
         summary = f"{total} {'row' if total == 1 else 'rows'} in this spreadsheet."
         if warning_count:
             summary += (f" {warning_count} {'has' if warning_count == 1 else 'have'} a blank "
-                        "identifier, shown as Missing.")
+                        "identifier, marked Check or Problem in the list.")
         self.summary_label_tab3.config(text=summary)
         if hasattr(self, 'rows_empty_note'):
             self.rows_empty_note.show(total == 0)
@@ -4494,11 +4496,14 @@ class BulkPDFGenerator:
     def _row_status_text(missing, mark):
         """The Status column for one row of the record list."""
         if missing:
-            return f"Missing: {', '.join(missing)}"
+            blank = f"blank {', '.join(missing)}"
+            if mark == 'error_row':
+                return f"Problem: see Validation above; {blank}"
+            return f"Check: {blank}"
         if mark == 'error_row':
-            return "Problem: see Validation"
+            return "Problem: see Validation above"
         if mark == 'warning_row':
-            return "Check: see Validation"
+            return "Check: see Validation above"
         if mark == 'unchecked_row':
             return "Not checked"
         return "Ready"

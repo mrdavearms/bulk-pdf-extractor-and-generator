@@ -207,7 +207,7 @@ class TestTheList:
         text = _loaded_app(tmp_path, MIXED).validation_text_tab3.text
         code, tick = text.index('TOOLONG99'), text.index('Perhaps')
         assert code < tick                         # problems stay in row order
-        for to_check in ('record(s) have missing critical fields', 'next Tuesday', 'Tasmania'):
+        for to_check in ('To check:', 'next Tuesday', 'Tasmania'):
             assert tick < text.index(to_check), to_check
         assert text.index('next Tuesday') < text.index('Tasmania')
 
@@ -220,13 +220,13 @@ class TestTheList:
 
     def test_a_missing_identifier_is_listed_once(self, tmp_path):
         text = _loaded_app(tmp_path, MIXED).validation_text_tab3.text
-        assert '• Row 4: Missing Surname' in text
+        assert '• Row 4: blank Surname' in text
         assert 'there is no value to identify this student' not in text
 
     def test_missing_identifiers_past_the_first_ten_are_still_listed(self, tmp_path):
         rows = ''.join(f',{n:05d},21/04/2010,9,Yes,VIC,AB12CD\n' for n in range(1, 13))
         text = _loaded_app(tmp_path, HEADINGS + rows).validation_text_tab3.text
-        assert text.count('Missing Surname') == 10
+        assert text.count('blank Surname') == 10
         assert "Row 12, column 'Surname': there is no value" in text
         assert "Row 13, column 'Surname': there is no value" in text
         assert "Row 11, column 'Surname': there is no value" not in text
@@ -247,9 +247,9 @@ class TestRowColours:
             2: None, 3: 'error_row', 4: 'error_row', 5: 'warning_row'}
         statuses = app.tree_tab3.statuses()
         assert statuses[2] == 'Ready'
-        assert statuses[3] == 'Problem: see Validation'
-        assert statuses[4] == 'Missing: Surname'
-        assert statuses[5] == 'Check: see Validation'
+        assert statuses[3] == 'Problem: see Validation above'
+        assert statuses[4] == 'Problem: see Validation above; blank Surname'
+        assert statuses[5] == 'Check: see Validation above'
 
 
 # ── Selection changes re-run the check ───────────────────────────────────────
@@ -425,8 +425,8 @@ class TestACheckThatCouldNotRun:
 
     def test_missing_identifiers_are_still_listed(self, tmp_path):
         app = self._failed_app(tmp_path, MIXED)
-        assert 'Missing Surname' in app.validation_text_tab3.text
-        assert app.tree_tab3.statuses()[4].startswith('Missing: ')
+        assert 'blank Surname' in app.validation_text_tab3.text
+        assert app.tree_tab3.statuses()[4].startswith('Check: blank ')
 
     def test_the_next_check_that_runs_clears_the_message(self, tmp_path):
         app = self._failed_app(tmp_path)

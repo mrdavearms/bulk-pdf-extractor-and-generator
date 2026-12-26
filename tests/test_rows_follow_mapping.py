@@ -51,7 +51,7 @@ def _app(first_name_column):
 
 def test_a_row_stops_saying_missing_once_its_field_has_a_column():
     app = _app(first_name_column=None)
-    assert app.tree_tab3.rows['I0']['values'][-1] == 'Missing: First name'
+    assert app.tree_tab3.rows['I0']['values'][-1] == 'Check: blank First name'
 
     app.analyzed_fields[1].excel_column = 'Given'
     app._apply_row_marks_tab3()
@@ -69,7 +69,7 @@ def test_a_row_still_missing_a_value_keeps_saying_so():
     app._apply_row_marks_tab3()
 
     row = app.tree_tab3.rows['I1']
-    assert row['values'][-1] == 'Missing: surname'
+    assert row['values'][-1] == 'Check: blank surname'
     assert 'warning_row' in row['tags']
 
 
@@ -81,5 +81,5 @@ def test_a_row_starts_saying_missing_when_its_match_is_removed():
     app._apply_row_marks_tab3()
 
     row = app.tree_tab3.rows['I0']
-    assert row['values'][-1] == 'Missing: First name'
+    assert row['values'][-1] == 'Check: blank First name'
     assert 'warning_row' in row['tags']

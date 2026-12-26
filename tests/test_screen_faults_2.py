@@ -47,3 +47,30 @@ class TestStoppedRun:
         app = self._ran(tmp_path, stopped_of=None)
         self._deselect_everything(app)
         app.results_frame_tab3.pack_forget.assert_not_called()
+
+
+class TestOneNameForEachKindOfRow:
+    """"A problem" changes what is printed; anything else is "to check"."""
+
+    def test_a_blank_identifier_is_something_to_check(self):
+        status = BulkPDFGenerator._row_status_text
+        assert status(['Surname'], 'warning_row') == 'Check: blank Surname'
+
+    def test_a_row_with_a_problem_too_is_called_a_problem(self):
+        status = BulkPDFGenerator._row_status_text
+        assert status(['Surname'], 'error_row') == (
+            'Problem: see Validation above; blank Surname')
+
+    def test_the_list_points_up_to_the_box(self):
+        status = BulkPDFGenerator._row_status_text
+        assert status([], 'error_row') == 'Problem: see Validation above'
+        assert status([], 'warning_row') == 'Check: see Validation above'
+
+    def test_the_box_and_the_line_under_the_list_match(self, tmp_path):
+        app = _loaded_app(tmp_path, MIXED)
+        box = app.validation_text_tab3.text
+        assert 'To check: 1 row has a blank identifier:\n' in box
+        assert ': blank Surname' in box
+        assert 'record(s)' not in box and 'critical' not in box
+        summary = app.summary_label_tab3.config.call_args.kwargs['text']
+        assert summary.endswith('1 has a blank identifier, marked Check or Problem in the list.')
