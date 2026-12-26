@@ -4,11 +4,14 @@ Each is checked by calling the app's real methods with no window
 (tests/_headless.py). Every name here is invented.
 """
 import inspect
+import json
+from pathlib import Path
 from unittest import mock
 
 import pdf_generator
 from pdf_generator import BulkPDFGenerator
-from tests.test_s4_preflight import CLEAN, _HeldThread, _loaded_app
+from tests._headless import build_text_form
+from tests.test_s4_preflight import CLEAN, _HeldThread, _loaded_app, _toggle
 
 
 class _TracedVar:
@@ -53,6 +56,22 @@ def _batches_started(app, **options):
     with mock.patch.object(pdf_generator.threading, 'Thread', _HeldThread):
         app.start_generation_tab3(**options)
     return len(_HeldThread.made)
+
+
+def _template_file(folder, pdf, columns):
+    """A saved template for pdf, with these field-to-column matches."""
+    saved = json.loads((Path(__file__).parent / 'fixtures/v2_19/template.json').read_text())
+    saved.update(pdf_path=str(pdf), field_excel_columns=columns, field_type_overrides={})
+    path = folder / f"{saved['template_name']}.json"
+    path.write_text(json.dumps(saved))
+    return path
+
+
+def _no_preview(action, *args):
+    """Run action without opening the PDF preview."""
+    with mock.patch.object(pdf_generator, 'VisualPreviewGenerator'), \
+            mock.patch.object(pdf_generator, 'PreviewRenderer'):
+        action(*args)
 
 
 # ── 1. Another spreadsheet chosen, but not loaded ────────────────────────────
@@ -129,3 +148,56 @@ class TestAnotherSpreadsheetChosen:
     def test_the_window_watches_the_path(self):
         source = inspect.getsource(BulkPDFGenerator.setup_tab3_generate)
         assert 'self._watch_spreadsheet_path_tab3()' in source
+
+
+# ── 2. A template loaded, or another form analysed, with rows on screen ──────
+
+class TestTheFormIsReplaced:
+
+    # A surname is too long for the Code boxes and is no answer for a tick box.
+    BAD_MATCHES = {'Code': 'Surname', 'State': 'Surname', 'Approved': 'Surname'}
+
+    def _load_template(self, app, tmp_path):
+        path = _template_file(tmp_path, tmp_path / 'form.pdf', self.BAD_MATCHES)
+        _no_preview(app.load_template_config, str(path))
+
+    def test_a_template_load_checks_the_rows_again(self, tmp_path):
+        app = _ui(_loaded_app(tmp_path, CLEAN))
+        assert app._check_counts == (3, 0, 0)
+        self._load_template(app, tmp_path)
+        assert app._check_counts[1] == 3
+        kind, text = app._strip_state
+        assert kind == 'error'
+        assert text.startswith('Loaded the template') and '3 rows have problems' in text
+        assert all(status.startswith('Problem') for status in app.tree_tab3.statuses().values())
+
+    def test_generate_then_asks_before_it_starts(self, tmp_path):
+        app = _ui(_loaded_app(tmp_path, CLEAN))
+        self._load_template(app, tmp_path)
+        assert _batches_started(app) == 0
+        assert 'Generate anyway?' in app._strip_state[1]
+
+    def test_a_row_left_out_stays_out(self, tmp_path):
+        app = _ui(_loaded_app(tmp_path, CLEAN))
+        _toggle(app, 2)
+        self._load_template(app, tmp_path)
+        included = [row['values'][0] for row in app.tree_tab3.items.values()]
+        assert included == ['No', 'Yes', 'Yes']
+        assert app._check_counts[1] == 2
+
+    def test_analysing_another_form_lists_its_columns(self, tmp_path):
+        app = _ui(_loaded_app(tmp_path, CLEAN))
+        other = tmp_path / 'other.pdf'
+        build_text_form(str(other), ['Surname', 'Nickname'])
+        app.pdf_template_path.set(str(other))
+        app._review_field_types = mock.MagicMock()
+        _no_preview(app.analyze_pdf_fields)
+        assert [f.field_name for f in app._preview_columns] == ['Surname']
+        assert 'Nickname' in app.validation_text_tab3.text
+
+    def test_with_nothing_loaded_the_next_step_is_the_spreadsheet(self, tmp_path):
+        app = _ui(_loaded_app(tmp_path, CLEAN))
+        app.df = None
+        self._load_template(app, tmp_path)
+        assert app._strip_state[1].endswith(
+            'Choose your spreadsheet, then press Load & Preview Data.')

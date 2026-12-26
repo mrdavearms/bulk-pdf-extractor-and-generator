@@ -1904,6 +1904,13 @@ class BulkPDFGenerator:
                 'success',
                 f"Loaded the template {self.current_template.template_name}. "
                 "Choose your spreadsheet, then press Load & Preview Data.")
+            if self._form_changed_tab3():
+                # The rows on the Generate tab were checked again: say so there.
+                loaded = f"Loaded the template {self.current_template.template_name}."
+                self._notify('analyse', 'success', loaded)
+                if not self._generating:
+                    kind, checked = self._check_summary_tab3()
+                    self._set_strip_tab3(kind, f"{loaded} {checked}".rstrip())
 
             # Switch to Tab 2 or 3
             self.notebook.select(3)  # Go to Generate tab
@@ -2020,6 +2027,7 @@ class BulkPDFGenerator:
             self._auto_map_fields()
             self._refresh_tab2_mappings()
             self._say_analysed(pdf_path, total)
+            self._form_changed_tab3()
 
         except PDFPasswordProtected:
             self._clear_analysis()
@@ -4654,6 +4662,39 @@ class BulkPDFGenerator:
         # A batch on screen, running or finished, keeps the strip.
         if not self._generating and (not self._results_showing or self._stopped_showing):
             self._show_check_summary_tab3()
+
+    def _form_changed_tab3(self) -> bool:
+        """The fields were replaced: list and check the loaded rows again.
+
+        For a template load or an analysis with data already loaded. Rows
+        the teacher left out stay out. Returns False, having done nothing,
+        when the rows of the chosen spreadsheet are not loaded.
+        """
+        if (self.df is None or self._other_spreadsheet_chosen()
+                or not hasattr(self, 'validation_text_tab3')):
+            return False
+        left_out = {item['index'] for item in self.selected_rows.values()
+                    if not item['selected']}
+        self._rebuild_preview_treeview()
+        self.validate_data_tab3()
+        self.show_preview_tab3()        # lists every row as not included
+        tree = self.tree_tab3
+
+        def _include():
+            for item_id, info in self.selected_rows.items():
+                if info['index'] in left_out:
+                    continue
+                info['selected'] = True
+                values = list(tree.item(item_id, 'values'))
+                values[0] = 'Yes'
+                tree.item(item_id, values=values)
+
+        self._bulk_update_treeview(tree, _include)
+        if not self._generating:        # a running batch keeps the strip
+            self._clear_run_display_tab3()
+            self._show_check_summary_tab3()
+        self.update_selection_count_tab3()
+        return True
 
     def _mapping_edited(self):
         """A match or a field type was changed by hand: check the rows again."""
