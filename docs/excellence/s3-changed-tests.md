@@ -20,7 +20,18 @@ Eight strings in six tests, in two files:
 | 8 | `tests/test_saved_files.py` | `TestAppSaveTemplateGuards::test_nothing_is_saved_before_analysis_or_without_a_name` | `'This template has no name. Press Analyze Fields again and ...'` | `'This template has no name. Press Analyse Fields again and ...'` |
 
 To check: `git diff fc0cf09 -- tests/test_s2_inline_messages.py tests/test_saved_files.py`
-shows these eight lines and nothing else.
+shows these eight lines, and the later changes below.
+
+## Changed later, on 26 December 2026
+
+An earlier version of this file said no other test string had changed. These
+three did, after step S3, in `tests/test_s2_inline_messages.py`:
+
+| Commit | Test | Change |
+| --- | --- | --- |
+| `c35262a` | `TestMapTab::test_auto_map_says_how_many_matched` | the expected kind went from `'warning'` to `'info'` |
+| `93edc71` | the same test | the message now names the fields with no column |
+| `00c2d7a` | `TestDialogs::test_template_name_cannot_be_blank` | "then press Analyse." became "then press Use this name." |
 
 ## Messages that changed but that no existing test quoted
 

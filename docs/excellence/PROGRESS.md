@@ -328,7 +328,9 @@ Found and fixed:
   realistic ones are fixed too.
 - The macOS probe is removed.
 
-**BLOCKED: Return on the Home "How it works" link, macOS with Tk 8.6.**
+**RESOLVED later the same day (see the last section): Return on the Home "How it
+works" link, macOS with Tk 8.6.** It was a real fault in the app. What was known then:
+
 What the runs showed: after the batch, Home is the selected tab but its contents
 are never put on screen, so the keyboard stays on the Generate button of the
 hidden tab. A Return pressed then goes to that button. Once the page does appear,
@@ -398,3 +400,30 @@ Defects 11, 12, 15, 17, 18, 19, 21, 24 and 27 from
 
 Nobody has seen these on screen. Screenshots were not retaken. Layout faults
 4, 6, 7, 8, 13, 14, 16, 25 and 26 are still open.
+
+## Nine faults from the window review fixed, 26 December 2026 (Opus 5.6)
+
+One commit each, failing test first. Tests are in `tests/test_window_review.py`.
+1. Generate goes off when another spreadsheet is chosen, until it is loaded.
+2. Loading a template or analysing another form lists and checks the rows again.
+3. Return presses buttons on Windows with Num Lock on (Tk read Command as Mod1).
+4. Command+Q and Quit in the Dock ask first while a batch runs.
+5. A page is drawn again when its tab is shown (`ScrollableFrame`, `<Map>`).
+6. A template whose PDF cannot be read changes nothing.
+7. Save Template refuses when the chosen form has not been analysed.
+8. Home step 3 reads the spreadsheet again if it was saved since (time and size).
+9. The last form's picture and field names go when the form changes.
+
+**The Home link on macOS with Tk 8.6 is fixed by number 5.** A Tk 8.6 canvas hides
+its embedded window with the tab and shows it again only on a redraw. GitHub's Mac
+could not do the step at aa93821 (run 51908094374, warning shown) and does it with
+the fix (runs 51909064691 and 51909093761). The expected failure is removed.
+
+Left as they are:
+- The unused-looking `messagebox` import in `pdf_generator.py` stays. The test
+  guards and `scripts/verify_e2e.py` use it to prove that no message box opens.
+- A spreadsheet edited after loading is noticed by Home step 3 only. Pressing
+  Generate on the Generate tab still uses the rows as they were loaded.
+
+Nobody has seen these on screen, and 3 and 4 have not been tried on a real
+Windows computer or Mac.
