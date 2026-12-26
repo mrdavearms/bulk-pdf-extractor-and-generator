@@ -143,6 +143,7 @@ class BulkPDFGenerator:
     _check_failed = False        # the last check of the selected rows could not run
     _recheck_after = None        # id of the pending re-check, while rows are being clicked
     _results_showing = False     # the last batch's result is still on screen
+    _stopped_showing = False     # ... and that batch was stopped early
     # What the Analyse and Map tabs' strips last said, by tab: (kind, text).
     # Replaced, never changed in place, so apps do not share it.
     _notices = {}
@@ -3490,6 +3491,11 @@ class BulkPDFGenerator:
         there is only one filled button. The state is kept on the app as
         well, so it can be read without a window.
         """
+        if self._stopped_showing:
+            # A later message: the stopped run's result is old news.
+            self._clear_run_display_tab3()
+            if str(self._status_text).startswith('Stopped'):
+                self._set_status_bar('Ready')
         self._strip_state = (kind, text)
         self._strip_buttons = tuple(buttons)
         self._strip_primary = primary
@@ -3515,7 +3521,7 @@ class BulkPDFGenerator:
         Run at the start of every load, so "9 PDFs created" never sits above
         "Generate PDFs for 39 Records".
         """
-        self._results_showing = False
+        self._results_showing = self._stopped_showing = False
         if not hasattr(self, 'results_frame_tab3'):
             return   # no window (tests)
         self.results_frame_tab3.pack_forget()
@@ -4544,7 +4550,7 @@ class BulkPDFGenerator:
         if self._load_line and self._status_text == self._load_line:
             self._say_load_line(self._check_summary_tab3()[0])
         # A batch on screen, running or finished, keeps the strip.
-        if not self._generating and not self._results_showing:
+        if not self._generating and (not self._results_showing or self._stopped_showing):
             self._show_check_summary_tab3()
 
     def _mapping_edited(self):
@@ -5129,6 +5135,7 @@ class BulkPDFGenerator:
 
         self._show_results_panel_tab3("\n".join(detail_lines), open_folder=True,
                                       open_summary=bool(run_files['summary']))
+        self._stopped_showing = stopped_of is not None
 
         if error_details:
             self.update_status(
