@@ -12,7 +12,7 @@ Not sure yet? Press **Try it with a sample form** on the Home tab. It makes a pr
 
 ## What the app checks before it makes anything
 
-When the spreadsheet loads, the Generate PDFs tab tells you how many rows are ready, how many have a problem that would change what is printed (for example a student number too long for its boxes), and how many have something to check (for example a date it cannot read). Rows with a problem are marked in the list, and the Validation box says what to fix.
+When the spreadsheet loads, the Generate PDFs tab tells you how many rows are ready, how many have a problem that would change what is printed (for example a student number too long for its boxes), and how many have something to check (for example a date it cannot read). Rows with a problem are marked in the list, and the Validation box says what to fix. If you choose a different spreadsheet on this tab, the Generate button stays off until you press **Load & Preview Data**.
 
 * Click a row in the list to include it or leave it out. That is how you choose who gets a PDF.
 * If some rows have problems, the app asks before it goes on. **Go back and fix the rows** is always the safe choice.

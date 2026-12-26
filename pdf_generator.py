@@ -145,6 +145,7 @@ class BulkPDFGenerator:
     _recheck_after = None        # id of the pending re-check, while rows are being clicked
     _results_showing = False     # the last batch's result is still on screen
     _stopped_showing = False     # ... and that batch was stopped early
+    _other_chosen_shown = False  # the strip says another spreadsheet needs loading
     # What the Analyse and Map tabs' strips last said, by tab: (kind, text).
     # Replaced, never changed in place, so apps do not share it.
     _notices = {}
@@ -3517,6 +3518,7 @@ class BulkPDFGenerator:
         )
         self.generate_btn_tab3.pack(pady=(4, 0))
 
+        self._watch_spreadsheet_path_tab3()
         self._set_strip_tab3(
             'info', "Choose a form and a spreadsheet, then press Load & Preview Data.")
 
@@ -4077,6 +4079,8 @@ class BulkPDFGenerator:
                     return
                 loaded = data_loading.load_table(excel_path, sheet=chosen_sheet)
             self.df = loaded.df
+            # Before the rows are listed: the Generate button compares with it.
+            self._loaded_key = (pdf_path, excel_path)
             self._duplicate_headers = loaded.duplicate_headers
 
             # Create lowercase mapping for field matching
@@ -4116,7 +4120,6 @@ class BulkPDFGenerator:
 
             self._refresh_tab2_mappings()
             self._show_load_summary_tab3()
-            self._loaded_key = (pdf_path, excel_path)
             self._remember_paths()
 
         except data_loading.SpreadsheetError as e:
@@ -4180,6 +4183,37 @@ class BulkPDFGenerator:
         self._load_token += 1        # the late result will not match
         self._end_loading_tab3()
         self._set_strip_tab3('info', message)
+
+    def _other_spreadsheet_chosen(self) -> bool:
+        """True when the rows in memory are not from the spreadsheet chosen now."""
+        key = getattr(self, '_loaded_key', None)
+        return (self.df is not None and key is not None
+                and not _same_path(key[1], self.excel_file_path.get()))
+
+    def _say_load_first_tab3(self):
+        name = elide(os.path.basename(self.excel_file_path.get()), 60)
+        self._set_strip_tab3(
+            'warning', "The rows listed are from the spreadsheet loaded before. "
+                       f"Press Load & Preview Data to load {name or 'one'} first.")
+
+    def _watch_spreadsheet_path_tab3(self):
+        """Follow the path however it changes: Browse, typing, or the Home tab."""
+        self.excel_file_path.trace_add(
+            'write', lambda *_: self._spreadsheet_path_changed_tab3())
+
+    def _spreadsheet_path_changed_tab3(self):
+        """Switch Generate off while another spreadsheet is chosen but not loaded."""
+        if self.df is None or self._generating or self._loading:
+            return   # the end of a batch or a read sets the button again
+        other = self._other_spreadsheet_chosen()
+        if other:
+            self._clear_run_display_tab3()
+            self._say_load_first_tab3()
+        elif self._other_chosen_shown:
+            self._show_check_summary_tab3()
+        self._other_chosen_shown = other
+        self._set_load_button_primary(other)
+        self.update_selection_count_tab3()
 
     # Moved to generation.py and data_loading.py; same functions under their
     # old names.
@@ -4717,14 +4751,16 @@ class BulkPDFGenerator:
         # Update button text. The button stays off while a batch runs:
         # clicking a row, Select All or Deselect All mid-batch used to switch
         # it back on, and a second click then wrote every file twice.
-        if selected == 0:
+        if self._other_spreadsheet_chosen():
+            text = "Generate PDFs (load the spreadsheet first)"
+        elif selected == 0:
             text = "Generate PDFs (no rows selected)"
         elif selected == 1:
             text = "Generate 1 PDF"
         else:
             text = f"Generate {selected} PDFs"
         ready = (selected > 0 and not self._generating and not self._loading
-                 and not self._confirming_tab3)
+                 and not self._confirming_tab3 and not self._other_spreadsheet_chosen())
         self.generate_btn_tab3.config(text=text, state=tk.NORMAL if ready else tk.DISABLED)
 
     def start_generation_tab3(self, confirmed=False):
@@ -4737,6 +4773,12 @@ class BulkPDFGenerator:
         # One batch at a time. The flag, not the button's state, is what
         # stops a second worker: button state can be changed from elsewhere.
         if self._generating or self._loading:
+            return
+
+        # The rows in memory must be from the spreadsheet named on screen.
+        # Another one's PDFs would be saved in this one's folder.
+        if self._other_spreadsheet_chosen():
+            self._say_load_first_tab3()
             return
 
         # Check if any records are selected
