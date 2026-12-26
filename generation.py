@@ -200,6 +200,60 @@ def _safe(val):
     return "".join(c for c in str(val) if c.isalnum() or c in ' -_').strip()
 
 
+# Characters Windows does not allow in a file name (and "/", which starts a
+# folder everywhere), and the device names it does not allow as one.
+_NOT_IN_FILE_NAMES = set('\\/:*?"<>|')
+_WINDOWS_DEVICES = {'CON', 'PRN', 'AUX', 'NUL',
+                    *(f'{port}{n}' for port in ('COM', 'LPT') for n in range(1, 10))}
+
+
+def clean_template_name(name) -> str:
+    """The file name, without ".json", for a template called *name*.
+
+    Not _safe(): that also drops brackets and dots, which templates saved by
+    earlier versions have in their file names.
+    """
+    cleaned = "".join(c for c in str(name) if c not in _NOT_IN_FILE_NAMES and c.isprintable())
+    cleaned = cleaned.lstrip(' .')[:120].rstrip(' .')
+    if not cleaned:
+        return 'Template'
+    if cleaned.split('.')[0].strip().upper() in _WINDOWS_DEVICES:
+        return f'Template {cleaned}'
+    return cleaned
+
+
+def _same_file(a, b) -> bool:
+    if os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)      # "camp.json" is "Camp.json" on a Mac
+    except OSError:
+        return False
+
+
+def template_save_target(folder, name, open_name=None, open_path=None):
+    """(template name, file path) to save a template called *name* in *folder*.
+
+    open_name and open_path describe the template now open, if any: saving it
+    again updates its own file. Any other file is left alone, and the name
+    returned is then "name (2)", or the next number that is free.
+    """
+    if open_path and not _same_file(os.path.dirname(open_path), folder):
+        open_path = None                   # opened from somewhere else
+    if open_path and name == open_name:
+        return name, open_path
+    stem = clean_template_name(name)
+    path = os.path.join(folder, f"{stem}.json")
+    if open_path and _same_file(path, open_path):
+        return name, open_path
+    if not os.path.lexists(path):
+        return name, path
+    number = 2
+    while os.path.lexists(os.path.join(folder, f"{stem} ({number}).json")):
+        number += 1
+    return f"{name} ({number})", os.path.join(folder, f"{stem} ({number}).json")
+
+
 def build_output_name(ctx, row, idx, critical):
     """Name the PDF for one spreadsheet row.
 

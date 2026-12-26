@@ -135,6 +135,7 @@ class BulkPDFGenerator:
     _check_error_rows = frozenset()   # spreadsheet rows whose PDF would lose something
     _row_marks = {}              # {spreadsheet row: 'error_row' | 'warning_row'} for the record list
     _all_row_marks = None        # the same, from the last check of every row
+    _open_template_path = None   # the file current_template was loaded from or saved to
     _check_failed = False        # the last check of the selected rows could not run
     _recheck_after = None        # id of the pending re-check, while rows are being clicked
     _results_showing = False     # the last batch's result is still on screen
@@ -1764,6 +1765,7 @@ class BulkPDFGenerator:
                       "Analyse Form tab and press Analyse Fields.")
                 return
             self.current_template = template
+            self._open_template_path = filepath
             self.pdf_template_path.set(self.current_template.pdf_path)
             self.template_name_var.set(self.current_template.template_name)
 
@@ -2672,6 +2674,13 @@ class BulkPDFGenerator:
                 if f.excel_column is not None
             }
 
+            # Never outside the templates folder, and never over another template.
+            typed_name = template_name
+            template_name, config_path = generation.template_save_target(
+                self.settings.templates_directory, typed_name,
+                open_name=self.current_template.template_name if self.current_template else None,
+                open_path=self._open_template_path if self.current_template else None)
+
             config = TemplateConfig(
                 template_name=template_name,
                 pdf_filename=os.path.basename(self.pdf_template_path.get()),
@@ -2691,10 +2700,20 @@ class BulkPDFGenerator:
             )
 
             # Save to file
-            config_path = os.path.join(self.settings.templates_directory, f"{template_name}.json")
             config.save_to_file(config_path)
 
             self.current_template = config
+            self._open_template_path = config_path
+
+            kept_note = ""
+            if template_name != typed_name:
+                # The new name is the one in use now, so Save updates this file.
+                self.template_name_var.set(template_name)
+                self.header_status.config(text=f"Template: {template_name}")
+                self.status_template.config(text=template_name)
+                kept_note = (f" There was already a template called "
+                             f"{generation.clean_template_name(typed_name)}, and it has "
+                             f"not been changed.")
 
             # Note if custom mappings were included
             mapping_note = ""
@@ -2702,7 +2721,8 @@ class BulkPDFGenerator:
                 mapping_note = ", with your column mappings"
             self._notify(
                 'analyse', 'success',
-                f"The template was saved as {os.path.basename(config_path)}{mapping_note}.")
+                f"The template was saved as {os.path.basename(config_path)}{mapping_note}."
+                f"{kept_note}")
 
             # Refresh recent templates
             self.populate_recent_templates()
