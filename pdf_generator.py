@@ -1881,11 +1881,35 @@ class BulkPDFGenerator:
                 'error', "The template was not loaded. Something went wrong while "
                          "reading it. The details are in app.log.")
 
+    def _clear_analysis(self):
+        """A form could not be read: take the last form's results off the screen."""
+        self.analyzed_fields = []
+        self._analyzed_pdf_path = None
+        self.current_template = None
+        if hasattr(self, 'fields_tree'):
+            self.display_analyzed_fields()
+        if hasattr(self, 'stats_label'):
+            self.stats_label.config(text="No form has been analysed yet.")
+        for name in ('header_status', 'status_template'):
+            if hasattr(self, name):
+                getattr(self, name).config(text="No form analysed yet")
+        self._close_preview_generator()
+        self.preview_image = None
+        if hasattr(self, 'preview_canvas'):
+            self.preview_canvas.delete("all")
+        if hasattr(self, 'preview_empty_note'):
+            self.preview_empty_note.show(True)
+        self._offer_field_type_review(False)
+        if getattr(self, '_tab2_status_label', None) is not None:
+            self._refresh_tab2_mappings()
+
     def analyze_pdf_fields(self):
         """Analyze PDF fields and detect combed fields."""
         pdf_path = self.pdf_template_path.get()
 
         if not pdf_path or not os.path.exists(pdf_path):
+            self._clear_analysis()
+            self.update_status("The PDF form could not be found", 'error')
             self._notify('analyse', 'error',
                          "The PDF form could not be found. Choose it with Browse, "
                          "then press Analyse Fields.")
@@ -1919,12 +1943,13 @@ class BulkPDFGenerator:
             # No success modal here: the stats label and status bar already say
             # this, and a second modal stacks with the audit dialog below.
             if total == 0:
+                self._clear_analysis()
                 self.stats_label.config(
                     text="No fillable form fields found in this PDF."
                 )
                 self.update_status(
                     "This PDF has no fillable form fields. It may be a scanned "
-                    "or flattened form", 'warning')
+                    "or flattened form", 'error')
                 self._notify(
                     'analyse', 'warning',
                     "This PDF has no fillable form fields. It may be a scanned or "
@@ -1946,7 +1971,7 @@ class BulkPDFGenerator:
                 "Map Fields or Generate PDFs.")
 
         except PDFPasswordProtected:
-            self._close_preview_generator()
+            self._clear_analysis()
             self.update_status("PDF is password-protected", 'error')
             self._notify(
                 'analyse', 'error',
@@ -1956,7 +1981,7 @@ class BulkPDFGenerator:
         except Exception as e:
             crash_summary = diagnostics.safe_summary(e)
             self.logger.error("Analyse PDF failed: %s", crash_summary)
-            self._close_preview_generator()  # Guarantee cleanup on error
+            self._clear_analysis()  # also closes the preview
             # The error's own words can quote the file's path: not shown.
             self.update_status("The PDF could not be read", 'error')
             self._notify(
@@ -2135,11 +2160,11 @@ class BulkPDFGenerator:
                 "The PDF could not be read")
             return False
         if total == 0:
-            self.stats_label.config(text="No fillable form fields found in this PDF.")
             self._form_unusable_tab3(
                 "This PDF has no fillable form fields. It may be a scanned or "
                 "'flattened' form. Ask whoever issued it for a fillable copy.",
                 "This PDF has no fillable form fields")
+            self.stats_label.config(text="No fillable form fields found in this PDF.")
             return False
         # The guesses the field-type dialog would have offered (a field named
         # like a date is a date), since that dialog is not shown here. A type
@@ -3527,6 +3552,8 @@ class BulkPDFGenerator:
 
     def _form_unusable_tab3(self, message, status):
         """The chosen form cannot be filled: say so inline and switch Generate off."""
+        self._clear_analysis()
+        self._notify('analyse', 'error', message)
         self.df = None
         self.selected_rows = {}
         self._load_counts = None

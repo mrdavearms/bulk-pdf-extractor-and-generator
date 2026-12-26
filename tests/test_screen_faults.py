@@ -5,7 +5,9 @@ Each is checked through the app's real methods with no window
 """
 from unittest import mock
 
-from tests._headless import Var
+import fitz
+
+from tests.test_s2_inline_messages import _app, _with_fields
 from tests.test_s3_home import _home_app
 
 
@@ -52,3 +54,60 @@ class TestSampleNote:
         app._refresh_home()
         assert app._home_note == ('info', '')
         app.status_strip_home.pack_forget.assert_called_once_with()
+
+
+def _analysed_app(tmp_path):
+    """The Analyse tab after a good form, about to be given a bad one."""
+    app = _app(tmp_path)
+    _with_fields(app, tmp_path)
+    app.fields_tree = mock.MagicMock()
+    return app
+
+
+def _assert_cleared(app):
+    assert app.analyzed_fields == []
+    assert app._analyzed_pdf_path is None
+    assert app.current_template is None
+    app.display_analyzed_fields.assert_called()
+    app.stats_label.config.assert_called_with(text="No form has been analysed yet.")
+    for label in (app.header_status, app.status_template):
+        label.config.assert_called_with(text="No form analysed yet")
+
+
+class TestFailedAnalysis:
+
+    def test_a_missing_pdf_clears_the_old_form(self, tmp_path):
+        app = _analysed_app(tmp_path)
+        app.pdf_template_path.set(str(tmp_path / 'gone.pdf'))
+        app.analyze_pdf_fields()
+        _assert_cleared(app)
+        app.update_status.assert_called_with("The PDF form could not be found", 'error')
+
+    def test_an_unreadable_pdf_clears_the_old_form(self, tmp_path):
+        app = _analysed_app(tmp_path)
+        bad = tmp_path / 'bad.pdf'
+        bad.write_bytes(b'not a pdf')
+        app.pdf_template_path.set(str(bad))
+        app.analyze_pdf_fields()
+        _assert_cleared(app)
+        assert app.update_status.call_args[0][1] == 'error'
+
+    def test_a_form_with_no_fields_clears_the_old_header(self, tmp_path):
+        app = _analysed_app(tmp_path)
+        flat = tmp_path / 'flat.pdf'
+        doc = fitz.open()
+        doc.new_page()
+        doc.save(str(flat))
+        doc.close()
+        app.pdf_template_path.set(str(flat))
+        app.analyze_pdf_fields()
+        assert app.analyzed_fields == []
+        app.status_template.config.assert_called_with(text="No form analysed yet")
+        assert app.update_status.call_args[0][1] == 'error'
+
+    def test_the_generate_tab_clears_it_too(self, tmp_path):
+        app = _analysed_app(tmp_path)
+        app.generate_btn_tab3 = mock.MagicMock()
+        app._form_unusable_tab3("This PDF could not be read.", "The PDF could not be read")
+        _assert_cleared(app)
+        assert app._notices['analyse'] == ('error', "This PDF could not be read.")
