@@ -1847,6 +1847,7 @@ class BulkPDFGenerator:
             if not self.analyzed_fields or not _same_path(self._analyzed_pdf_path, pdf_path):
                 with PDFAnalyzer(pdf_path) as analyzer:
                     fields = analyzer.analyze_fields()
+                field_names = self._read_pdf_field_names(pdf_path)
 
             self.current_template = template
             self._open_template_path = filepath
@@ -1855,6 +1856,7 @@ class BulkPDFGenerator:
 
             if fields is not None:
                 self.analyzed_fields = fields
+                self.pdf_fields = field_names
                 self._analyzed_pdf_path = pdf_path
                 self._say_analysed(pdf_path)
 
@@ -1869,7 +1871,7 @@ class BulkPDFGenerator:
                                 field.is_combed = (field.field_type == 'Text-Combed')
 
                 # Initialize preview generator for the loaded PDF
-                self._close_preview_generator()
+                self._clear_preview()
                 self.preview_generator = VisualPreviewGenerator(pdf_path, default_cache_dir())
                 self.preview_generator.__enter__()
 
@@ -1968,15 +1970,30 @@ class BulkPDFGenerator:
             self.header_status.config(text="No form analysed yet")
         if hasattr(self, 'status_template'):
             self.status_template.config(text="")
+        self._clear_preview()
+        self._offer_field_type_review(False)
+        if getattr(self, '_tab2_status_label', None) is not None:
+            self._refresh_tab2_mappings()
+
+    def _clear_preview(self):
+        """Close the last form's preview and take its picture off the screen."""
         self._close_preview_generator()
         self.preview_image = None
         if hasattr(self, 'preview_canvas'):
             self.preview_canvas.delete("all")
         if hasattr(self, 'preview_empty_note'):
             self.preview_empty_note.show(True)
-        self._offer_field_type_review(False)
-        if getattr(self, '_tab2_status_label', None) is not None:
-            self._refresh_tab2_mappings()
+
+    @staticmethod
+    def _read_pdf_field_names(pdf_path) -> list:
+        """The form's field names, as pypdf will look them up when filling."""
+        # Closed at once, for the reasons given in load_data_tab3.
+        reader = PdfReader(pdf_path)
+        try:
+            fields = reader.get_fields()
+            return list(fields.keys()) if fields else []
+        finally:
+            reader.close()
 
     def _say_analysed(self, pdf_path, total=None):
         """The Analyse tab's line once a form's fields have been read, however
@@ -2087,6 +2104,8 @@ class BulkPDFGenerator:
         with PDFAnalyzer(pdf_path) as analyzer:
             self.analyzed_fields = analyzer.analyze_fields()
             field_stats = analyzer.get_field_statistics(self.analyzed_fields)
+        # The check compares the two lists: both must be this form's.
+        self.pdf_fields = self._read_pdf_field_names(pdf_path)
 
         # Remember which PDF these fields describe — Tab 3 has its own
         # PDF browser, so the two can drift apart.
@@ -2094,7 +2113,7 @@ class BulkPDFGenerator:
         self._preconfigured_fields = set()
 
         # Close any existing preview generator before opening a new one
-        self._close_preview_generator()
+        self._clear_preview()
 
         # Initialize preview generator
         self.preview_generator = VisualPreviewGenerator(pdf_path, default_cache_dir())

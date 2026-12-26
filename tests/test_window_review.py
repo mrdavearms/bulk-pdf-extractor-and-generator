@@ -403,3 +403,42 @@ class TestHomeReadsAnEditedSpreadsheet:
         app = self._app(tmp_path, CLEAN)
         app.home_continue()
         app.load_pressed_tab3.assert_not_called()
+
+
+# ── 9. What the last form left on screen ─────────────────────────────────────
+
+class TestTheLastFormIsTakenOffTheScreen:
+
+    def _with_picture(self, tmp_path):
+        """A form analysed, with one of its fields shown in the preview."""
+        app = _ui(_loaded_app(tmp_path, CLEAN))
+        app.preview_image = 'a picture of form.pdf'
+        app.preview_empty_note = mock.MagicMock()
+        app._review_field_types = mock.MagicMock()
+        self.other = tmp_path / 'other.pdf'
+        build_text_form(str(self.other), ['Surname', 'Student_ID', 'Nickname'])
+        return app
+
+    def _assert_no_picture(self, app):
+        app.preview_canvas.delete.assert_called_with('all')
+        app.preview_empty_note.show.assert_called_with(True)
+        assert app.preview_image is None
+
+    def test_analysing_another_form_clears_the_picture(self, tmp_path):
+        app = self._with_picture(tmp_path)
+        app.pdf_template_path.set(str(self.other))
+        _no_preview(app.analyze_pdf_fields)
+        self._assert_no_picture(app)
+
+    def test_loading_a_template_for_another_form_clears_it_too(self, tmp_path):
+        app = self._with_picture(tmp_path)
+        _no_preview(app.load_template_config, str(_template_file(tmp_path, self.other, {})))
+        self._assert_no_picture(app)
+        assert 'no longer exist' not in app.validation_text_tab3.text
+
+    def test_new_fields_are_not_called_missing(self, tmp_path):
+        app = self._with_picture(tmp_path)
+        app.pdf_template_path.set(str(self.other))
+        _no_preview(app.start_generation_tab3)
+        assert 'Nickname' in app.validation_text_tab3.text      # it has no column
+        assert 'no longer exist' not in app.validation_text_tab3.text
