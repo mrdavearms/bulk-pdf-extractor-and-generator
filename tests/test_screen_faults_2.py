@@ -184,3 +184,51 @@ def test_the_name_window_button_says_what_it_does():
     source = inspect.getsource(dialogs.TemplateNameDialog)
     assert '"Cancel", self.on_cancel, "Use this name", self.on_save' in source
     assert '"Analyse"' not in source
+
+
+class TestEachThingSaidOnce:
+
+    @pytest.mark.parametrize('analysed', [[], ['a field']])
+    def test_the_empty_map_tab(self, analysed):
+        app = make_app()
+        app.analyzed_fields = analysed
+        for name in ('_tab2_status_label', '_tab2_file_label', '_clear_mapping_rows',
+                     '_set_mapping_buttons', '_notify'):
+            setattr(app, name, mock.MagicMock())
+        app._refresh_tab2_mappings()
+        assert app._tab2_status_label.config.call_args.kwargs['text'] == ''
+        assert 'will be listed here' in app._notify.call_args[0][2]
+
+    def test_the_count_line_is_not_under_validation_and_below_at_once(self, tmp_path):
+        app = _loaded_app(tmp_path, MIXED)
+        app.check_count_strip_tab3 = strip = mock.MagicMock()
+        app._validation_scroll_tab3 = mock.MagicMock()
+        strip.winfo_manager.return_value = 'pack'
+        app._show_load_summary_tab3()
+        strip.pack_forget.assert_called_once_with()
+        strip.winfo_manager.return_value = ''
+        app._set_strip_tab3('info', 'Creating 4 PDFs...')
+        assert strip.pack.call_args.kwargs['before'] is app._validation_scroll_tab3
+
+    def test_an_empty_app_says_no_form_in_one_place(self):
+        app = make_app()
+        for name in ('stats_label', 'header_status', 'status_template',
+                     '_close_preview_generator', '_offer_field_type_review'):
+            setattr(app, name, mock.MagicMock())
+        app._clear_analysis()
+        app.header_status.config.assert_called_with(text="No form analysed yet")
+        app.status_template.config.assert_called_with(text="")
+        app.stats_label.config.assert_called_with(text="")
+        source = inspect.getsource(pdf_generator)
+        assert source.count('text="No form analysed yet"') == 2    # header: new and cleared
+        assert 'No form has been analysed' not in source
+
+    def test_the_school_link_hides_while_the_card_is_open(self):
+        assert 'self.header_school.pack_forget()' in inspect.getsource(
+            BulkPDFGenerator._build_school_card)
+        app = make_app()
+        for name in ('settings', 'header_school', 'header_status', 'home_school_card',
+                     '_home_school_slot', '_save_settings_quietly'):
+            setattr(app, name, mock.MagicMock())
+        app._school_card_done()
+        app.header_school.pack.assert_called_once_with(anchor='e', before=app.header_status)

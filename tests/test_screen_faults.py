@@ -78,9 +78,10 @@ def _assert_cleared(app):
     assert app._analyzed_pdf_path is None
     assert app.current_template is None
     app.display_analyzed_fields.assert_called()
-    app.stats_label.config.assert_called_with(text="No form has been analysed yet.")
-    for label in (app.header_status, app.status_template):
-        label.config.assert_called_with(text="No form analysed yet")
+    app.stats_label.config.assert_called_with(text="")
+    for label, text in ((app.header_status, "No form analysed yet"),
+                        (app.status_template, "")):
+        label.config.assert_called_with(text=text)
 
 
 class TestFailedAnalysis:
@@ -111,7 +112,7 @@ class TestFailedAnalysis:
         app.pdf_template_path.set(str(flat))
         app.analyze_pdf_fields()
         assert app.analyzed_fields == []
-        app.status_template.config.assert_called_with(text="No form analysed yet")
+        app.status_template.config.assert_called_with(text="")
         assert app.update_status.call_args[0][1] == 'error'
 
     def test_the_generate_tab_clears_it_too(self, tmp_path):

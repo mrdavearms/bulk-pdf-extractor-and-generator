@@ -562,7 +562,7 @@ class BulkPDFGenerator:
         tk.Frame(main_frame, bg=C['border_subtle'], height=1).pack(fill=tk.X, side=tk.BOTTOM)
 
         self.status_template = tk.Label(status_frame,
-            text="No form analysed yet",
+            text="",
             font=font(FONT_SIZE_SMALL),
             fg=C['text_tertiary'],
             bg=C['bg_surface'],
@@ -917,6 +917,8 @@ class BulkPDFGenerator:
         card = tk.Frame(edge, bg=C['info_bg'], padx=SPACE_LG, pady=SPACE_XS)
         card.pack(fill=tk.X)
         self.home_school_card = edge
+        if hasattr(self, 'header_school'):
+            self.header_school.pack_forget()   # the card is asking for the same thing
 
         self.home_school_problem = tk.Label(
             card, text="Your school (optional). Used in the names of the PDF files.",
@@ -961,6 +963,8 @@ class BulkPDFGenerator:
             self.home_school_card.destroy()
             self.home_school_card = None
             self._home_school_slot.configure(height=1)   # an empty frame keeps its old height
+            if hasattr(self, 'header_school'):
+                self.header_school.pack(anchor=tk.E, before=self.header_status)
         return saved
 
     def school_card_save(self):
@@ -1603,7 +1607,7 @@ class BulkPDFGenerator:
         # Stats row
         # Wraps to the card's width: on one line it widened Tab 1 past a
         # 1000px window at 150% scaling.
-        self.stats_label = tk.Label(results_inner, text="No form has been analysed yet.", width=1,
+        self.stats_label = tk.Label(results_inner, text="", width=1,
                                     font=font(10), fg=COLORS['text_secondary'], bg=COLORS['bg_surface'])
         self.stats_label.pack(pady=(0, 8), fill=tk.X)
         self.stats_label.bind('<Configure>', lambda e: e.widget.configure(wraplength=e.width)
@@ -1916,10 +1920,12 @@ class BulkPDFGenerator:
         if hasattr(self, 'fields_tree'):
             self.display_analyzed_fields()
         if hasattr(self, 'stats_label'):
-            self.stats_label.config(text="No form has been analysed yet.")
-        for name in ('header_status', 'status_template'):
-            if hasattr(self, name):
-                getattr(self, name).config(text="No form analysed yet")
+            self.stats_label.config(text="")
+        # Only the header says there is no form; the other two places go quiet.
+        if hasattr(self, 'header_status'):
+            self.header_status.config(text="No form analysed yet")
+        if hasattr(self, 'status_template'):
+            self.status_template.config(text="")
         self._close_preview_generator()
         self.preview_image = None
         if hasattr(self, 'preview_canvas'):
@@ -2850,7 +2856,7 @@ class BulkPDFGenerator:
         # Status line (updated by _update_mapping_status)
         self._tab2_status_label = tk.Label(
             summary_row,
-            text=self._MAP_EMPTY_NO_FORM,
+            text="",
             font=font(10),
             fg=C['text_secondary'],
             bg=C['bg_surface'],
@@ -2956,7 +2962,7 @@ class BulkPDFGenerator:
 
         # Case 1: No PDF analyzed yet
         if not self.analyzed_fields:
-            self._tab2_status_label.config(text=self._MAP_EMPTY_NO_FORM, fg=C['text_secondary'])
+            self._tab2_status_label.config(text='', fg=C['text_secondary'])
             self._notify('map', 'info', self._MAP_EMPTY_NO_FORM)
             self._clear_mapping_rows()
             self._set_mapping_buttons(enabled=False)
@@ -2964,7 +2970,7 @@ class BulkPDFGenerator:
 
         # Case 2: PDF analyzed but no Excel loaded
         if self.df is None:
-            self._tab2_status_label.config(text=self._MAP_EMPTY_NO_DATA, fg=C['text_secondary'])
+            self._tab2_status_label.config(text='', fg=C['text_secondary'])
             self._notify('map', 'info', self._MAP_EMPTY_NO_DATA)
             self._clear_mapping_rows()
             self._set_mapping_buttons(enabled=False)
@@ -3354,7 +3360,8 @@ class BulkPDFGenerator:
         self.check_count_strip_tab3 = StatusStrip(validation_inner)
         self.check_count_strip_tab3.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
         self.check_count_strip_tab3.show('info', "Nothing has been checked yet.")
-        validation_scroll = ttk.Scrollbar(validation_inner, orient=tk.VERTICAL)
+        validation_scroll = self._validation_scroll_tab3 = ttk.Scrollbar(
+            validation_inner, orient=tk.VERTICAL)
         validation_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.validation_text_tab3 = tk.Text(
             validation_inner, width=1, height=6, wrap=tk.WORD, state=tk.DISABLED,   # width: fills; not Tk's 80-char default
@@ -3531,10 +3538,27 @@ class BulkPDFGenerator:
         elif was_confirming:
             self.generate_btn_tab3.config(bootstyle='primary')
             self.update_selection_count_tab3()
+        self._place_count_line_tab3()
         if not hasattr(self, 'status_strip_tab3'):
             return   # no window (tests)
         extra = {} if primary is None else {'primary': primary}
         self.status_strip_tab3.show(kind, text, buttons, focus, **extra)
+
+    def _place_count_line_tab3(self):
+        """Show the count line under Validation only while the strip pinned
+        below is saying something else, so it is never on screen twice."""
+        strip = getattr(self, 'check_count_strip_tab3', None)
+        if strip is None:
+            return
+        counts = self._check_counts
+        repeated = (counts is not None and not self._check_failed
+                    and self.check_count_line(*counts) in (self._strip_state or ('', ''))[1])
+        if repeated:
+            if strip.winfo_manager():
+                strip.pack_forget()
+        elif not strip.winfo_manager():
+            strip.pack(side=tk.TOP, fill=tk.X, pady=(0, 8),
+                       before=self._validation_scroll_tab3)
 
     def _set_status_bar(self, message, level='info'):
         """update_status, for code that also runs without a window."""
@@ -4341,6 +4365,7 @@ class BulkPDFGenerator:
                 self.check_count_strip_tab3.show(
                     'error' if problems else 'warning' if (to_check or not checked) else 'success',
                     self.check_count_line(*self._check_counts))
+            self._place_count_line_tab3()
         # Coloured line by line: the "all good" line is green and anything
         # to check is amber, whatever else is in the box.
         note_count = 0
